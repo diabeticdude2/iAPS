@@ -328,6 +328,17 @@
 		5D16287A969E64D18CE40E44 /* PumpConfigStateModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F60E97100041040446F44E7 /* PumpConfigStateModel.swift */; };
 		63E890B4D951EAA91C071D5C /* BasalProfileEditorStateModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAFF91130F2FCCC7EBBA11AD /* BasalProfileEditorStateModel.swift */; };
 		642F76A05A4FF530463A9FD0 /* NightscoutConfigRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8782B44544F38F2B2D82C38E /* NightscoutConfigRootView.swift */; };
+		F9610CFFA8C24B68BCFC62E7 /* NightscoutLoggerDataFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8EADFD3CA17D47BA925FDE8C /* NightscoutLoggerDataFlow.swift */; };
+		688605F380C7426CB36E65D8 /* NightscoutLoggerProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 22982C8AFA7B44F4BDBEDE67 /* NightscoutLoggerProvider.swift */; };
+		D14508440D614EFF955F33F2 /* NightscoutLoggerStateModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C72505E08BE44C9D8F6BB2EA /* NightscoutLoggerStateModel.swift */; };
+		B8B3313487E248EEB0B5BF2F /* NightscoutLoggerRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9B4366D4B8949C6B2DCB77E /* NightscoutLoggerRootView.swift */; };
+		30F17D0D32EE419C8792CC71 /* GeoLocationAnchor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 12A347DD68EF4232A24492F9 /* GeoLocationAnchor.swift */; };
+		D0E02A4DF4A948F998BF72CA /* LocationManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6EBC4330EE80485E8F83AB3A /* LocationManager.swift */; };
+		AC3116F921C04E00BD0764B7 /* LocationAnchorsStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50780A6F54424516AF248770 /* LocationAnchorsStorage.swift */; };
+		35A27C0F13144AA7BF28477E /* SmartLocationsDataFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD464264644342A19FC70FA0 /* SmartLocationsDataFlow.swift */; };
+		B0B4600459F44DAC8A994DBE /* SmartLocationsProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93E1AD6877EC4A219D0152C3 /* SmartLocationsProvider.swift */; };
+		52FF5B05D0CD44A089213418 /* SmartLocationsStateModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F071C292D5643D0B571D82F /* SmartLocationsStateModel.swift */; };
+		5B2187850F964C1B9DF3102D /* SmartLocationsRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F945C37BB754A448EF4ED40 /* SmartLocationsRootView.swift */; };
 		6632A0DC746872439A858B44 /* ISFEditorDataFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79BDA519C9B890FD9A5DFCF3 /* ISFEditorDataFlow.swift */; };
 		69A31254F2451C20361D172F /* BolusStateModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 223EC0494F55A91E3EA69EF4 /* BolusStateModel.swift */; };
 		69B9A368029F7EB39F525422 /* CREditorStateModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64AA5E04A2761F6EEA6568E1 /* CREditorStateModel.swift */; };
@@ -1047,6 +1058,17 @@
 		7E22146D3DF4853786C78132 /* CREditorDataFlow.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CREditorDataFlow.swift; sourceTree = "<group>"; };
 		86FC1CFD647CF34508AF9A3B /* AddCarbsRootView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AddCarbsRootView.swift; sourceTree = "<group>"; };
 		8782B44544F38F2B2D82C38E /* NightscoutConfigRootView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NightscoutConfigRootView.swift; sourceTree = "<group>"; };
+		8EADFD3CA17D47BA925FDE8C /* NightscoutLoggerDataFlow.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NightscoutLoggerDataFlow.swift; sourceTree = "<group>"; };
+		22982C8AFA7B44F4BDBEDE67 /* NightscoutLoggerProvider.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NightscoutLoggerProvider.swift; sourceTree = "<group>"; };
+		C72505E08BE44C9D8F6BB2EA /* NightscoutLoggerStateModel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NightscoutLoggerStateModel.swift; sourceTree = "<group>"; };
+		E9B4366D4B8949C6B2DCB77E /* NightscoutLoggerRootView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NightscoutLoggerRootView.swift; sourceTree = "<group>"; };
+		12A347DD68EF4232A24492F9 /* GeoLocationAnchor.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = GeoLocationAnchor.swift; sourceTree = "<group>"; };
+		6EBC4330EE80485E8F83AB3A /* LocationManager.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LocationManager.swift; sourceTree = "<group>"; };
+		50780A6F54424516AF248770 /* LocationAnchorsStorage.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LocationAnchorsStorage.swift; sourceTree = "<group>"; };
+		CD464264644342A19FC70FA0 /* SmartLocationsDataFlow.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SmartLocationsDataFlow.swift; sourceTree = "<group>"; };
+		93E1AD6877EC4A219D0152C3 /* SmartLocationsProvider.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SmartLocationsProvider.swift; sourceTree = "<group>"; };
+		0F071C292D5643D0B571D82F /* SmartLocationsStateModel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SmartLocationsStateModel.swift; sourceTree = "<group>"; };
+		2F945C37BB754A448EF4ED40 /* SmartLocationsRootView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SmartLocationsRootView.swift; sourceTree = "<group>"; };
 		881E04BA5E0A003DE8E0A9C6 /* DataTableRootView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DataTableRootView.swift; sourceTree = "<group>"; };
 		8A965332F237348B119FB858 /* PreferencesEditorRootView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PreferencesEditorRootView.swift; sourceTree = "<group>"; };
 		8C3B5FD881CA45DFDEE0EDA9 /* AddTempTargetStateModel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AddTempTargetStateModel.swift; sourceTree = "<group>"; };
@@ -1720,6 +1742,8 @@
 				F2C73D5D2EB6600300B700AB /* MainChartConfig */,
 				5031FE61F63C2A8A8B7674DD /* ManualTempBasal */,
 				D533BF261CDC1C3F871E7BFD /* NightscoutConfig */,
+				AB6B8A0C7E374E1297D29FEF /* NightscoutLogger */,
+				508EA63CB988416FA21A9C65 /* SmartLocations */,
 				F66B236E00924A05D6A9F9DF /* NotificationsConfig */,
 				19DC677C29CA66F200FD9EC4 /* OverrideProfilesConfig */,
 				3E1C41D9301B7058AA7BF5EA /* PreferencesEditor */,
@@ -1855,6 +1879,7 @@
 				3811DE9825C9D88300A708ED /* Storage */,
 				F2C2EEA12F5C96A200A0AA7C /* FoodSearch */,
 				3811DEA525C9D88300A708ED /* UnlockManager */,
+				378B1945D5B947C084D3A4E0 /* Location */,
 			);
 			path = Services;
 			sourceTree = "<group>";
@@ -2172,6 +2197,7 @@
 				F270F68C2BAE374C00F6D8DD /* FontTracking.swift */,
 				F2159A512BA60F7A00A0B716 /* FontWeight.swift */,
 				38AEE73C25F0200C0013F05B /* FreeAPSSettings.swift */,
+				12A347DD68EF4232A24492F9 /* GeoLocationAnchor.swift */,
 				383948D925CD64D500E91849 /* Glucose.swift */,
 				E0D4F80427513ECF00BDF1FE /* HealthKitSample.swift */,
 				1967DFBD29D052C200759F30 /* Icons.swift */,
@@ -2803,6 +2829,53 @@
 				4F4AE4D901E8BA872B207D7F /* View */,
 			);
 			path = NightscoutConfig;
+			sourceTree = "<group>";
+		};
+		AB6B8A0C7E374E1297D29FEF /* NightscoutLogger */ = {
+			isa = PBXGroup;
+			children = (
+				8EADFD3CA17D47BA925FDE8C /* NightscoutLoggerDataFlow.swift */,
+				22982C8AFA7B44F4BDBEDE67 /* NightscoutLoggerProvider.swift */,
+				C72505E08BE44C9D8F6BB2EA /* NightscoutLoggerStateModel.swift */,
+				AC8955D6BB024554B4877F30 /* View */,
+			);
+			path = NightscoutLogger;
+			sourceTree = "<group>";
+		};
+		AC8955D6BB024554B4877F30 /* View */ = {
+			isa = PBXGroup;
+			children = (
+				E9B4366D4B8949C6B2DCB77E /* NightscoutLoggerRootView.swift */,
+			);
+			path = View;
+			sourceTree = "<group>";
+		};
+		378B1945D5B947C084D3A4E0 /* Location */ = {
+			isa = PBXGroup;
+			children = (
+				6EBC4330EE80485E8F83AB3A /* LocationManager.swift */,
+				50780A6F54424516AF248770 /* LocationAnchorsStorage.swift */,
+			);
+			path = Location;
+			sourceTree = "<group>";
+		};
+		508EA63CB988416FA21A9C65 /* SmartLocations */ = {
+			isa = PBXGroup;
+			children = (
+				CD464264644342A19FC70FA0 /* SmartLocationsDataFlow.swift */,
+				93E1AD6877EC4A219D0152C3 /* SmartLocationsProvider.swift */,
+				0F071C292D5643D0B571D82F /* SmartLocationsStateModel.swift */,
+				3726877EC626414A9F9704BC /* View */,
+			);
+			path = SmartLocations;
+			sourceTree = "<group>";
+		};
+		3726877EC626414A9F9704BC /* View */ = {
+			isa = PBXGroup;
+			children = (
+				2F945C37BB754A448EF4ED40 /* SmartLocationsRootView.swift */,
+			);
+			path = View;
 			sourceTree = "<group>";
 		};
 		D8F047E14D567F2B5DBEFD96 /* ISFEditor */ = {
@@ -3635,6 +3708,17 @@
 				19AEF4322B1F5A98006FFE8B /* TIRView.swift in Sources */,
 				38A43598262E0E4900E80935 /* FetchAnnouncementsManager.swift in Sources */,
 				642F76A05A4FF530463A9FD0 /* NightscoutConfigRootView.swift in Sources */,
+				F9610CFFA8C24B68BCFC62E7 /* NightscoutLoggerDataFlow.swift in Sources */,
+				688605F380C7426CB36E65D8 /* NightscoutLoggerProvider.swift in Sources */,
+				D14508440D614EFF955F33F2 /* NightscoutLoggerStateModel.swift in Sources */,
+				B8B3313487E248EEB0B5BF2F /* NightscoutLoggerRootView.swift in Sources */,
+				30F17D0D32EE419C8792CC71 /* GeoLocationAnchor.swift in Sources */,
+				D0E02A4DF4A948F998BF72CA /* LocationManager.swift in Sources */,
+				AC3116F921C04E00BD0764B7 /* LocationAnchorsStorage.swift in Sources */,
+				35A27C0F13144AA7BF28477E /* SmartLocationsDataFlow.swift in Sources */,
+				B0B4600459F44DAC8A994DBE /* SmartLocationsProvider.swift in Sources */,
+				52FF5B05D0CD44A089213418 /* SmartLocationsStateModel.swift in Sources */,
+				5B2187850F964C1B9DF3102D /* SmartLocationsRootView.swift in Sources */,
 				190141312CDB930400ABD925 /* RestoreStateModel.swift in Sources */,
 				190F8CF72BC6F70800EDB473 /* IllustrationView.swift in Sources */,
 				19DB70A72BF8F01E00C05381 /* ActiveCOBView.swift in Sources */,

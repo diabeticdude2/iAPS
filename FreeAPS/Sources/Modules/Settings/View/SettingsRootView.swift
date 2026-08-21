@@ -69,6 +69,8 @@ extension Settings {
 
                     Section {
                         Text("Nightscout").navigationLink(to: .nighscoutConfig, from: self)
+                        Text("Nightscout Logger").navigationLink(to: .nightscoutLogger, from: self)
+                        Text("Smart Locations").navigationLink(to: .smartLocations, from: self)
                         if HKHealthStore.isHealthDataAvailable() {
                             Text("Apple Health").navigationLink(to: .healthkit, from: self)
                         }

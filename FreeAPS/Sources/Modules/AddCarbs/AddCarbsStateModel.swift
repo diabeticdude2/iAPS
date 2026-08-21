@@ -1,4 +1,5 @@
 import CoreData
+import CoreLocation
 import Foundation
 import SwiftUI
 
@@ -8,6 +9,8 @@ extension AddCarbs {
         @Injected() var apsManager: APSManager!
         @Injected() var settings: SettingsManager!
         @Injected() var nightscoutManager: NightscoutManager!
+        @Injected() private var locationManager: LocationManager!
+        @Injected() private var anchorsStorage: LocationAnchorsStorage!
 
         @Published var carbs: Decimal = 0
         @Published var date = Date()
@@ -29,6 +32,9 @@ extension AddCarbs {
         @Published var ai = false
         @Published var mealViewMicronutrients = false
 
+        @Published var nearbyVenues: [GeoLocationAnchor] = []
+        @Published var detectedVenue: GeoLocationAnchor?
+
         @Published var micronutrient: [MicronutrientValue] = []
 
         @Published var combinedPresets: [(preset: Presets?, portions: Double)] = []
@@ -48,6 +54,35 @@ extension AddCarbs {
             mealViewMicronutrients = settingsManager.settings.mealViewMicronutrients
         }
 
+        func detectVenue() {
+            locationManager.requestCurrentLocation()
+                .receive(on: DispatchQueue.main)
+                .sink { _ in } receiveValue: { [weak self] location in
+                    guard let self else { return }
+                    let radius = self.anchorsStorage.defaultRadiusFeet()
+                    let matches = self.anchorsStorage.anchors().filter { anchor in
+                        let anchorLocation = CLLocation(latitude: anchor.latitude, longitude: anchor.longitude)
+                        let distanceFeet = location.distance(from: anchorLocation) * 3.28084
+                        return distanceFeet <= max(radius, anchor.radiusFeet)
+                    }
+                    self.nearbyVenues = matches
+                    self.detectedVenue = matches.count == 1 ? matches.first : nil
+                }
+                .store(in: &lifetime)
+        }
+
+        func selectVenue(_ anchor: GeoLocationAnchor) {
+            detectedVenue = anchor
+        }
+
+        private func locationEnhancedNote(_ base: String?) -> String? {
+            guard let venue = detectedVenue else { return base }
+            let coordinate = String(format: "%.4f, %.4f", venue.latitude, venue.longitude)
+            let location = "Location: \(venue.semanticName) (\(coordinate))"
+            let trimmed = (base ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? location : "\(location); \(trimmed)"
+        }
+
         func add(_ continue_: Bool, fetch: Bool) {
             carbs = min(carbs, maxCarbs)
             id_ = UUID().uuidString
@@ -60,7 +95,7 @@ extension AddCarbs {
                 fat: fat,
                 protein: protein,
                 fiber: fiber,
-                note: note,
+                note: locationEnhancedNote(note),
                 enteredBy: CarbsEntry.manual,
                 isFPU: false,
                 micronutrient: micronutrient
@@ -105,7 +140,7 @@ extension AddCarbs {
                 fat: fat,
                 protein: protein,
                 fiber: fibers,
-                note: note,
+                note: locationEnhancedNote(note),
                 enteredBy: CarbsEntry.manual,
                 isFPU: false,
                 micronutrient: micronutrients
@@ -134,6 +169,10 @@ extension AddCarbs {
             }
 
             let empty = carbs <= 0 && fat <= 0 && protein <= 0 && fiber <= 0 && !hasMicronutrients
+
+            if !empty, let venue = detectedVenue {
+                anchorsStorage.recordMeal(id: id_, at: venue.id)
+            }
 
             if (skipBolus && !continue_ && !fetch) || hypoTreatment {
                 saveToCoreData(carbsToStore, savedToFile: true)

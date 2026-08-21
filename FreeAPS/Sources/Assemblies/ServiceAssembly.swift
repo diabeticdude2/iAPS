@@ -28,5 +28,7 @@ final class ServiceAssembly: Assembly {
         container.register(ContactTrickManager.self) { r in BaseContactTrickManager(resolver: r) }
         container.register(LiveActivityBridge.self) { r in LiveActivityBridge(resolver: r) }
         container.register(CoreDataStorageGlucoseSaver.self) { r in CoreDataStorageGlucoseSaver(resolver: r) }
+        container.register(LocationManager.self) { _ in BaseLocationManager() }
+        container.register(LocationAnchorsStorage.self) { r in BaseLocationAnchorsStorage(resolver: r) }
     }
 }

@@ -115,5 +115,6 @@ extension OpenAPS {
         static let announcementsEnacted = "freeaps/announcements_enacted.json"
         static let tempTargetsPresets = "freeaps/temptargets_presets.json"
         static let calibrations = "freeaps/calibrations.json"
+        static let geoAnchors = "freeaps/geo-anchors.json"
     }
 }

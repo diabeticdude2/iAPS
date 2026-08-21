@@ -69,6 +69,8 @@ enum EventType: String, JSON {
     case nsBatteryChange = "Pump Battery Change"
     case nsAnnouncement = "Announcement"
     case nsSensorChange = "Sensor Start"
+    case nsSensorStop = "Sensor Stop"
+    case nsSensorChangeEvent = "Sensor Change"
     case capillaryGlucose = "BG Check"
     case nsExercise = "Exercise"
 }

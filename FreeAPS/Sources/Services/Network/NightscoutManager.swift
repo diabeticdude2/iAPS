@@ -4,6 +4,16 @@ import LoopKitUI
 import Swinject
 import UIKit
 
+enum NightscoutUploadError: Error, LocalizedError {
+    case disabled
+
+    var errorDescription: String? {
+        switch self {
+        case .disabled: return "Nightscout is not configured or uploads are disabled"
+        }
+    }
+}
+
 protocol NightscoutManager {
     func fetchGlucose(since date: Date, progress: ((Double) -> Void)?) -> AnyPublisher<[BloodGlucose], Never>
     func fetchCarbs() -> AnyPublisher<[CarbsEntry], Never>
@@ -24,6 +34,7 @@ protocol NightscoutManager {
     func deleteAllNSoverrrides()
     func deleteOverride()
     func editOverride(_ profile: String, _ duration_: Double, _ date: Date)
+    func uploadManualTreatment(eventType: EventType, notes: String?, enteredBy: String) -> AnyPublisher<Void, Error>
     func fetchVersion()
 }
 
@@ -714,6 +725,33 @@ final class BaseNightscoutManager: NightscoutManager, Injectable {
             )
             uploadTreatments([siteTreatment], fileToSave: OpenAPS.Nightscout.uploadedPodAge)
         }
+    }
+
+    func uploadManualTreatment(eventType: EventType, notes: String?, enteredBy: String) -> AnyPublisher<Void, Error> {
+        guard let nightscout = nightscoutAPI, isUploadEnabled else {
+            return Fail(error: NightscoutUploadError.disabled).eraseToAnyPublisher()
+        }
+
+        let treatment = NigtscoutTreatment(
+            duration: nil,
+            rawDuration: nil,
+            rawRate: nil,
+            absolute: nil,
+            rate: nil,
+            eventType: eventType,
+            createdAt: Date(),
+            enteredBy: enteredBy,
+            bolus: nil,
+            insulin: nil,
+            notes: notes,
+            carbs: nil,
+            fat: nil,
+            protein: nil,
+            targetTop: nil,
+            targetBottom: nil
+        )
+
+        return nightscout.uploadTreatments([treatment])
     }
 
     func uploadProfileAndSettings(_ force: Bool) {

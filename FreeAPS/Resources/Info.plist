@@ -86,6 +86,8 @@
 	<string>To enable the Contact Image feature: to get live updates from iAPS to your Apple Watch Contact complication</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>For authorized acces to bolus</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>iAPS uses your location to recognize saved venues (like restaurants) when logging meals.</string>
 	<key>NSHealthShareUsageDescription</key>
 	<string>Health App is used to store blood glucose, carbs and insulin</string>
 	<key>NSHealthUpdateUsageDescription</key>

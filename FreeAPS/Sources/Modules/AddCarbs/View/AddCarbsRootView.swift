@@ -195,8 +195,47 @@ extension AddCarbs {
 
         // MARK: - Main Meal Section
 
+        @ViewBuilder private var venueBanner: some View {
+            if let venue = state.detectedVenue {
+                Section {
+                    Label("You're at \(venue.semanticName)", systemImage: "mappin.circle.fill")
+                        .foregroundStyle(.blue)
+                    if !venue.historicalMealIds.isEmpty {
+                        Text("\(venue.historicalMealIds.count) meals logged here")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            } else if state.nearbyVenues.count > 1 {
+                Section {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Label("Location recognized", systemImage: "mappin.and.ellipse")
+                            .foregroundStyle(.blue)
+                        Text("Multiple saved venues are nearby. Where are you eating?")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                        ForEach(state.nearbyVenues) { venue in
+                            Button {
+                                state.selectVenue(venue)
+                            } label: {
+                                HStack {
+                                    Text(venue.semanticName)
+                                    Spacer()
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption)
+                                        .foregroundStyle(.tertiary)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         private var mealView: some View {
             Form {
+                venueBanner
+
                 if let carbsReq = state.carbsRequired,
                    state.carbs < carbsReq
                 {
@@ -750,6 +789,7 @@ extension AddCarbs {
             syncDismissState()
 
             state.loadEntries(editMode)
+            if meal { state.detectVenue() }
             addMissingFoodIDs()
             updateSavedFoods()
 

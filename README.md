@@ -1,5 +1,28 @@
 # iAPS: Your Experimental Artificial Pancreas System for iOS
 
+> **IMPORTANT — EXPERIMENTAL FORK — NOT FOR HUMAN TESTING**
+>
+> This fork has **not been tested on a device** and **certainly contains bugs**.
+> Do **not** use it to manage your diabetes therapy. It is **not ready for human
+> testing**. Use [upstream iAPS](https://github.com/Artificial-Pancreas/iAPS)
+> for any real treatment.
+
+## What's different in this fork
+
+This repository is a fork of
+[Artificial-Pancreas/iAPS](https://github.com/Artificial-Pancreas/iAPS) with
+three experimental additions on top of upstream:
+
+| Feature | What it does | Upstream iAPS |
+|---|---|---|
+| **Nightscout Logger** | Manually log Dexcom sensor changes/starts/stops and Omnipod site changes (body site + notes) to Nightscout, from Settings → Services | Only auto-logs Omnipod site changes from pod age; no manual sensor lifecycle logging |
+| **Macronutrient enrichment** | Fat and protein are now uploaded to Nightscout on each carb ("Carb Correction") treatment | Fat/protein were recorded locally but dropped (`nil`) in the Nightscout upload |
+| **Smart Locations** | Save venues and geofence them; the meal screen recognizes where you are, embeds venue + coordinates into the meal note, and recalls past visits | No location awareness |
+
+Everything else is identical to upstream iAPS.
+
+---
+
 iAPS is an advanced artificial pancreas system for iOS, built upon the foundation of Ivan Valkou's original `freeaps.git` Swift repository and powered by the **OpenAPS Reference (Master 0.7.1)** algorithms. After thousands of commits and the addition of many unique features, the app has been rebranded as iAPS under the new organization, Artificial Pancreas. We also leverage numerous frameworks published by the **Loop community** to bring you this robust system.
 
 -----

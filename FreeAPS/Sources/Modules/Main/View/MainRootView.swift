@@ -18,6 +18,9 @@ extension Main {
         /// Recovery token from a successful existing-user restore, threaded to the CoreData preset
         /// step. Empty = new user (or a skipped restore) → no CoreData restore.
         @State private var restoreToken = ""
+        /// Fork (weekly-report): settings repairs from this launch still waiting for Keep / Undo.
+        @State private var settingsRestoreEvents: [SettingsBackupService.RestoreEvent] =
+            SettingsBackupService.shared.pendingEvents()
 
         private enum SetupStep {
             case welcome
@@ -60,6 +63,36 @@ extension Main {
                 )) {
                     onboardingCover
                 }
+                // Fork (weekly-report): Keep / Undo review after an automatic settings repair.
+                // Hosted on a background view so it does not compete with the sheets above,
+                // and held back while the onboarding cover is up.
+                .background(
+                    Color.clear.sheet(isPresented: Binding(
+                        get: {
+                            settingsRestoreEvents.isNotEmpty && hasSeenWelcome && !showUpgradeNotice &&
+                                hasSeenSharingSetup
+                        },
+                        set: { if !$0 { settingsRestoreEvents = [] } }
+                    )) {
+                        SettingsRestoreReviewView(
+                            events: settingsRestoreEvents,
+                            onFileChanged: { reloadSettingsAfterUndo(file: $0) },
+                            onFinished: { settingsRestoreEvents = [] }
+                        )
+                        .environment(\.colorScheme, colorScheme)
+                    }
+                )
+        }
+
+        /// SettingsManager keeps the app settings in memory; reload them after an undo rewrote the file.
+        /// The other settings files are read from disk on every use, so they need no reload.
+        private func reloadSettingsAfterUndo(file: String) {
+            guard file == OpenAPS.FreeAPS.settings,
+                  let manager = resolver.resolve(SettingsManager.self),
+                  let storage = resolver.resolve(FileStorage.self),
+                  let reloaded = storage.retrieve(OpenAPS.FreeAPS.settings, as: FreeAPSSettings.self)
+            else { return }
+            manager.settings = reloaded
         }
 
         /// The onboarding cover. A fresh install runs the full unified setup flow (`freshInstallFlow`,

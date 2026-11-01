@@ -37,6 +37,9 @@ final class BaseSettingsManager: SettingsManager, Injectable {
 
     init(resolver: Resolver) {
         let storage = resolver.resolve(FileStorage.self)!
+        // Fork (weekly-report): repair settings files that were lost or silently reset to factory defaults,
+        // before anything reads or saves them. See SettingsBackupService.
+        SettingsBackupService.shared.repairAllAtLaunch()
         settings = storage.retrieve(OpenAPS.FreeAPS.settings, as: FreeAPSSettings.self)
             ?? FreeAPSSettings(from: OpenAPS.defaults(for: OpenAPS.FreeAPS.settings))
             ?? FreeAPSSettings()

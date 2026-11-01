@@ -1,0 +1,489 @@
+import CryptoKit
+import Foundation
+
+/// Fork addition (weekly-report branch).
+///
+/// Keeps signed shadow copies of the settings files that change dosing or safety behaviour, and repairs
+/// those files at launch if they were lost, unreadable, or silently reset to factory defaults
+/// (the 2026-10-02 8.0.1 -> 8.3.6 update reset the whole Auto ISF block, Max Basal/Bolus and UI/UX toggles).
+///
+/// Design rules:
+/// - Backups live in Application Support (NOT Documents, which is visible in the Files app).
+/// - Every backup is HMAC-SHA256 signed with a random key kept in the Keychain; unsigned or tampered
+///   backups are never restored.
+/// - The last `maxGenerations` distinct versions of each file are kept.
+/// - A repair never touches a file that exists but cannot be read (device locked / data protection).
+/// - A field is restored only when the current value equals a factory default AND the backup value
+///   does not. Values the user deliberately changed are therefore never overwritten.
+/// - Every repair is recorded as a `RestoreEvent` so the UI can show it and offer Undo.
+final class SettingsBackupService {
+    static let shared = SettingsBackupService()
+
+    /// Files whose loss would change dosing or safety behaviour.
+    static let watchedFiles: Set<String> = [
+        OpenAPS.FreeAPS.settings, // Auto ISF block, UI/UX, Nightscout upload switch, etc.
+        OpenAPS.Settings.settings, // pump settings: Max Basal, Max Bolus, DIA
+        OpenAPS.Settings.preferences, // OpenAPS preferences
+        OpenAPS.Settings.basalProfile,
+        OpenAPS.Settings.insulinSensitivities,
+        OpenAPS.Settings.carbRatios,
+        OpenAPS.Settings.bgTargets
+    ]
+
+    struct Envelope: Codable {
+        let schema: Int
+        let file: String
+        let savedAtMillis: Int64
+        let appVersion: String
+        let payload: Data
+        let signature: Data
+
+        var savedAt: Date { Date(timeIntervalSince1970: TimeInterval(savedAtMillis) / 1000) }
+    }
+
+    struct RestoredField: Codable, Equatable {
+        /// Top-level key that was restored; empty string means the whole file.
+        let key: String
+        /// JSON text of the value before the repair; nil if the key/file did not exist.
+        let before: String?
+        /// JSON text of the value written by the repair.
+        let after: String
+    }
+
+    struct RestoreEvent: Codable, Identifiable {
+        let id: UUID
+        let date: Date
+        let file: String
+        /// "missing", "unreadable" or "reset-to-default"
+        let reason: String
+        let backupSavedAt: Date
+        let fields: [RestoredField]
+        /// Set once the user has tapped Keep or Undo on the confirmation screen.
+        var resolution: String?
+    }
+
+    private let queue = DispatchQueue(label: "SettingsBackupService.queue", qos: .utility)
+    private let keychain: Keychain = BaseKeychain()
+    private let keychainKey = "SettingsBackup.hmacKey.v1"
+    private let schemaVersion = 1
+    private let maxGenerations = 30
+    private let fileManager = FileManager.default
+
+    private init() {}
+
+    // MARK: - Locations
+
+    private var documentsURL: URL? {
+        fileManager.urls(for: .documentDirectory, in: .userDomainMask).first
+    }
+
+    private var backupRootURL: URL? {
+        guard let support = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+        else { return nil }
+        let url = support.appendingPathComponent("SettingsBackup", isDirectory: true)
+        if !fileManager.fileExists(atPath: url.path) {
+            try? fileManager.createDirectory(at: url, withIntermediateDirectories: true)
+        }
+        return url
+    }
+
+    private func liveFileURL(_ file: String) -> URL? {
+        documentsURL?.appendingPathComponent(file)
+    }
+
+    private func generationsDirectory(_ file: String, create: Bool = false) -> URL? {
+        guard let root = backupRootURL else { return nil }
+        let folder = root.appendingPathComponent(file.replacingOccurrences(of: "/", with: "__"), isDirectory: true)
+        if create, !fileManager.fileExists(atPath: folder.path) {
+            try? fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        return folder
+    }
+
+    private var eventsURL: URL? {
+        backupRootURL?.appendingPathComponent("restore-events.json")
+    }
+
+    // MARK: - Signing
+
+    private func signingKey() -> SymmetricKey? {
+        if case let .success(data?) = keychain.getData(forKey: keychainKey), data.count == 32 {
+            return SymmetricKey(data: data)
+        }
+        // Only create a key if the keychain is readable and genuinely has none.
+        guard case .success(.none) = keychain.getData(forKey: keychainKey) else { return nil }
+        let key = SymmetricKey(size: .bits256)
+        let data = key.withUnsafeBytes { Data($0) }
+        guard case .success = keychain.setData(data, forKey: keychainKey) else { return nil }
+        return key
+    }
+
+    private func signedMessage(file: String, savedAtMillis: Int64, payload: Data) -> Data {
+        var message = Data("\(schemaVersion)|\(file)|\(savedAtMillis)|".utf8)
+        message.append(payload)
+        return message
+    }
+
+    private func signature(file: String, savedAtMillis: Int64, payload: Data, key: SymmetricKey) -> Data {
+        let message = signedMessage(file: file, savedAtMillis: savedAtMillis, payload: payload)
+        return Data(HMAC<SHA256>.authenticationCode(for: message, using: key))
+    }
+
+    /// Constant-time signature check (CryptoKit).
+    private func isValid(_ envelope: Envelope, key: SymmetricKey) -> Bool {
+        HMAC<SHA256>.isValidAuthenticationCode(
+            envelope.signature,
+            authenticating: signedMessage(
+                file: envelope.file,
+                savedAtMillis: envelope.savedAtMillis,
+                payload: envelope.payload
+            ),
+            using: key
+        )
+    }
+
+    // MARK: - Backup (called after every FileStorage.save)
+
+    func backupAfterSave(_ file: String) {
+        guard Self.watchedFiles.contains(file) else { return }
+        queue.async { [weak self] in
+            self?.writeGeneration(file: file)
+        }
+    }
+
+    private func writeGeneration(file: String) {
+        guard let liveURL = liveFileURL(file),
+              let payload = try? Data(contentsOf: liveURL),
+              !payload.isEmpty,
+              let key = signingKey(),
+              let folder = generationsDirectory(file, create: true)
+        else { return }
+
+        // Skip identical content so the generation history is not churned away.
+        if let latest = latestValidEnvelope(file: file, key: key), latest.payload == payload {
+            return
+        }
+
+        let millis = Int64(Date().timeIntervalSince1970 * 1000)
+        let envelope = Envelope(
+            schema: schemaVersion,
+            file: file,
+            savedAtMillis: millis,
+            appVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?",
+            payload: payload,
+            signature: signature(file: file, savedAtMillis: millis, payload: payload, key: key)
+        )
+        guard let data = try? JSONEncoder().encode(envelope) else { return }
+        let target = folder.appendingPathComponent(String(format: "%013lld.json", millis))
+        try? data.write(to: target, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        pruneGenerations(in: folder)
+    }
+
+    private func generationURLs(in folder: URL) -> [URL] {
+        let urls = (try? fileManager.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        return urls.filter { $0.pathExtension == "json" }.sorted { $0.lastPathComponent > $1.lastPathComponent }
+    }
+
+    private func pruneGenerations(in folder: URL) {
+        let urls = generationURLs(in: folder)
+        guard urls.count > maxGenerations else { return }
+        for url in urls.dropFirst(maxGenerations) {
+            try? fileManager.removeItem(at: url)
+        }
+    }
+
+    private func latestValidEnvelope(file: String, key: SymmetricKey) -> Envelope? {
+        guard let folder = generationsDirectory(file) else { return nil }
+        for url in generationURLs(in: folder) {
+            guard let data = try? Data(contentsOf: url),
+                  let envelope = try? JSONDecoder().decode(Envelope.self, from: data),
+                  envelope.file == file,
+                  envelope.schema == schemaVersion,
+                  isValid(envelope, key: key)
+            else { continue }
+            return envelope
+        }
+        return nil
+    }
+
+    // MARK: - Repair at launch
+
+    /// Call once, before SettingsManager reads or saves anything.
+    func repairAllAtLaunch() {
+        queue.sync {
+            var events: [RestoreEvent] = []
+            if let event = repair(
+                file: OpenAPS.FreeAPS.settings,
+                as: FreeAPSSettings.self,
+                defaults: [FreeAPSSettings(), FreeAPSSettings(from: OpenAPS.defaults(for: OpenAPS.FreeAPS.settings))]
+            ) { events.append(event) }
+            if let event = repair(
+                file: OpenAPS.Settings.settings,
+                as: PumpSettings.self,
+                defaults: [PumpSettings(from: OpenAPS.defaults(for: OpenAPS.Settings.settings))]
+            ) { events.append(event) }
+            if let event = repair(
+                file: OpenAPS.Settings.preferences,
+                as: Preferences.self,
+                defaults: [Preferences(), Preferences(from: OpenAPS.defaults(for: OpenAPS.Settings.preferences))]
+            ) { events.append(event) }
+            if let event = repair(
+                file: OpenAPS.Settings.basalProfile,
+                as: [BasalProfileEntry].self,
+                defaults: [[BasalProfileEntry](from: OpenAPS.defaults(for: OpenAPS.Settings.basalProfile))]
+            ) { events.append(event) }
+            if let event = repair(
+                file: OpenAPS.Settings.insulinSensitivities,
+                as: InsulinSensitivities.self,
+                defaults: [InsulinSensitivities(from: OpenAPS.defaults(for: OpenAPS.Settings.insulinSensitivities))]
+            ) { events.append(event) }
+            if let event = repair(
+                file: OpenAPS.Settings.carbRatios,
+                as: CarbRatios.self,
+                defaults: [CarbRatios(from: OpenAPS.defaults(for: OpenAPS.Settings.carbRatios))]
+            ) { events.append(event) }
+            if let event = repair(
+                file: OpenAPS.Settings.bgTargets,
+                as: BGTargets.self,
+                defaults: [BGTargets(from: OpenAPS.defaults(for: OpenAPS.Settings.bgTargets))]
+            ) { events.append(event) }
+
+            if events.isNotEmpty {
+                appendEvents(events)
+                for event in events {
+                    warning(
+                        .service,
+                        "SettingsBackup: restored \(event.file) (\(event.reason)), fields: \(event.fields.map(\.key))"
+                    )
+                }
+            }
+        }
+    }
+
+    private func repair<T: JSON>(file: String, as _: T.Type, defaults: [T?]) -> RestoreEvent? {
+        guard let key = signingKey(),
+              let backup = latestValidEnvelope(file: file, key: key),
+              let liveURL = liveFileURL(file),
+              let backupValue = try? JSONCoding.decoder.decode(T.self, from: backup.payload)
+        else { return nil }
+
+        // Case 1: file is gone -> restore the whole file.
+        if !fileManager.fileExists(atPath: liveURL.path) {
+            guard write(backup.payload, to: liveURL) else { return nil }
+            return RestoreEvent(
+                id: UUID(), date: Date(), file: file, reason: "missing", backupSavedAt: backup.savedAt,
+                fields: [RestoredField(key: "", before: nil, after: String(decoding: backup.payload, as: UTF8.self))],
+                resolution: nil
+            )
+        }
+
+        // Exists but cannot be read: most likely the device is locked (data protection). Never touch it.
+        guard let currentData = try? Data(contentsOf: liveURL) else { return nil }
+
+        // Case 2: readable but not decodable -> restore the whole file.
+        guard let currentValue = try? JSONCoding.decoder.decode(T.self, from: currentData) else {
+            guard write(backup.payload, to: liveURL) else { return nil }
+            return RestoreEvent(
+                id: UUID(), date: Date(), file: file, reason: "unreadable", backupSavedAt: backup.savedAt,
+                fields: [RestoredField(
+                    key: "",
+                    before: String(decoding: currentData, as: UTF8.self),
+                    after: String(decoding: backup.payload, as: UTF8.self)
+                )],
+                resolution: nil
+            )
+        }
+
+        // Case 3: decodable -> look for values silently reset to a factory default.
+        // Compare normalised (decoded then re-encoded) forms so key order / formatting do not matter.
+        guard let current = jsonObject(currentValue),
+              let saved = jsonObject(backupValue)
+        else { return nil }
+        let defaultObjects = defaults.compactMap { $0 }.compactMap { jsonObject($0) }
+        guard defaultObjects.isNotEmpty else { return nil }
+
+        if let currentDict = current as? [String: Any], let savedDict = saved as? [String: Any] {
+            let defaultDicts = defaultObjects.compactMap { $0 as? [String: Any] }
+            var merged = currentDict
+            var fields: [RestoredField] = []
+            for (field, savedValue) in savedDict {
+                let currentFieldValue = currentDict[field]
+                if let currentFieldValue, isEqual(currentFieldValue, savedValue) { continue }
+
+                let defaultValues: [Any] = defaultDicts.compactMap { defaultDict in defaultDict[field] }
+                let currentIsDefault: Bool
+                if let currentFieldValue {
+                    currentIsDefault = defaultValues.contains { defaultValue in isEqual(defaultValue, currentFieldValue) }
+                } else {
+                    currentIsDefault = true // key missing entirely = the decoder fell back to a default
+                }
+                let savedIsDefault = defaultValues.contains { defaultValue in isEqual(defaultValue, savedValue) }
+                guard currentIsDefault, !savedIsDefault else { continue }
+                merged[field] = savedValue
+                fields.append(RestoredField(
+                    key: field,
+                    before: currentFieldValue.flatMap { jsonText($0) },
+                    after: jsonText(savedValue) ?? ""
+                ))
+            }
+            guard fields.isNotEmpty,
+                  let mergedData = try? JSONSerialization.data(
+                      withJSONObject: normalisedNumbers(merged),
+                      options: [.prettyPrinted]
+                  ),
+                  // The merged file must still decode as the real settings type before it is written.
+                  let validated = try? JSONCoding.decoder.decode(T.self, from: mergedData),
+                  let finalData = try? JSONCoding.encoder.encode(validated),
+                  write(finalData, to: liveURL)
+            else { return nil }
+            return RestoreEvent(
+                id: UUID(), date: Date(), file: file, reason: "reset-to-default", backupSavedAt: backup.savedAt,
+                fields: fields.sorted { $0.key < $1.key }, resolution: nil
+            )
+        }
+
+        // Non-dictionary files (e.g. basal profile array): restore only if the whole file is a factory default.
+        let currentIsDefault = defaultObjects.contains { isEqual($0, current) }
+        let savedIsDefault = defaultObjects.contains { isEqual($0, saved) }
+        guard currentIsDefault, !savedIsDefault, !isEqual(current, saved),
+              write(backup.payload, to: liveURL)
+        else { return nil }
+        return RestoreEvent(
+            id: UUID(), date: Date(), file: file, reason: "reset-to-default", backupSavedAt: backup.savedAt,
+            fields: [RestoredField(
+                key: "",
+                before: String(decoding: currentData, as: UTF8.self),
+                after: String(decoding: backup.payload, as: UTF8.self)
+            )],
+            resolution: nil
+        )
+    }
+
+    // MARK: - Undo / Keep (used by the confirmation screen)
+
+    func pendingEvents() -> [RestoreEvent] {
+        queue.sync { loadEvents().filter { $0.resolution == nil } }
+    }
+
+    /// Records the user's final decision for an event ("kept", "undone" or "partly undone").
+    func resolve(_ eventID: UUID, as resolution: String) {
+        queue.sync { setResolution(eventID, resolution) }
+    }
+
+    /// Puts back the values that were present before the repair, for the given keys only
+    /// (nil = every field in the event; "" = whole-file restore). Returns false if it could not.
+    /// The undone state is backed up immediately, so the next launch does not repair it again.
+    /// Callers must reload any in-memory copy (e.g. SettingsManager.settings) afterwards.
+    @discardableResult func undo(_ eventID: UUID, keys: Set<String>? = nil) -> Bool {
+        queue.sync {
+            guard let event = loadEvents().first(where: { $0.id == eventID }),
+                  let liveURL = liveFileURL(event.file)
+            else { return false }
+            let selected = event.fields.filter { keys?.contains($0.key) ?? true }
+            guard selected.isNotEmpty else { return false }
+
+            if let whole = selected.first(where: { $0.key.isEmpty }) {
+                if let before = whole.before {
+                    guard write(Data(before.utf8), to: liveURL) else { return false }
+                } else {
+                    try? fileManager.removeItem(at: liveURL)
+                }
+            } else {
+                guard let data = try? Data(contentsOf: liveURL),
+                      var dict = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+                else { return false }
+                for field in selected {
+                    if let before = field.before,
+                       let value = try? JSONSerialization.jsonObject(with: Data(before.utf8), options: [.fragmentsAllowed])
+                    {
+                        dict[field.key] = value
+                    } else {
+                        dict.removeValue(forKey: field.key)
+                    }
+                }
+                guard let out = try? JSONSerialization.data(withJSONObject: normalisedNumbers(dict), options: [.prettyPrinted]),
+                      write(out, to: liveURL)
+                else { return false }
+            }
+            writeGeneration(file: event.file)
+            return true
+        }
+    }
+
+    // MARK: - Event log
+
+    private func loadEvents() -> [RestoreEvent] {
+        guard let url = eventsURL, let data = try? Data(contentsOf: url) else { return [] }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return (try? decoder.decode([RestoreEvent].self, from: data)) ?? []
+    }
+
+    private func saveEvents(_ events: [RestoreEvent]) {
+        guard let url = eventsURL else { return }
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        guard let data = try? encoder.encode(events) else { return }
+        try? data.write(to: url, options: [.atomic])
+    }
+
+    private func appendEvents(_ newEvents: [RestoreEvent]) {
+        saveEvents(loadEvents() + newEvents)
+    }
+
+    private func setResolution(_ id: UUID, _ resolution: String) {
+        var events = loadEvents()
+        guard let index = events.firstIndex(where: { $0.id == id }) else { return }
+        events[index].resolution = resolution
+        saveEvents(events)
+    }
+
+    // MARK: - Helpers
+
+    private func write(_ data: Data, to url: URL) -> Bool {
+        do {
+            try fileManager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: url, options: [.atomic])
+            return true
+        } catch {
+            warning(.service, "SettingsBackup: failed to write \(url.lastPathComponent): \(error)")
+            return false
+        }
+    }
+
+    private func jsonObject<T: Encodable>(_ value: T) -> Any? {
+        guard let data = try? JSONCoding.encoder.encode(value) else { return nil }
+        return try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
+    }
+
+    /// JSONSerialization parses decimals as Double and writes them back with 17 significant digits
+    /// (2.2 -> 2.2000000000000002). Convert every non-integer number to the shortest decimal form first.
+    private func normalisedNumbers(_ value: Any) -> Any {
+        switch value {
+        case let dict as [String: Any]:
+            return dict.mapValues { normalisedNumbers($0) }
+        case let array as [Any]:
+            return array.map { normalisedNumbers($0) }
+        case let number as NSNumber:
+            if CFGetTypeID(number) == CFBooleanGetTypeID() { return number }
+            let double = number.doubleValue
+            if double.rounded() == double, abs(double) < 1E15 { return number }
+            return NSDecimalNumber(string: "\(double)")
+        default:
+            return value
+        }
+    }
+
+    private func jsonText(_ value: Any) -> String? {
+        guard let data = try? JSONSerialization.data(
+            withJSONObject: normalisedNumbers(value),
+            options: [.fragmentsAllowed, .sortedKeys]
+        ) else { return nil }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    private func isEqual(_ lhs: Any, _ rhs: Any) -> Bool {
+        (lhs as AnyObject).isEqual(rhs as AnyObject)
+    }
+}

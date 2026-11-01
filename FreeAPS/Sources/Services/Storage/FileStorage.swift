@@ -47,6 +47,8 @@ final class BaseFileStorage: FileStorage, Injectable {
                 try? Disk.save(value, to: .documents, as: name, encoder: JSONCoding.encoder)
             }
         }
+        // Fork (weekly-report): keep a signed shadow copy of dosing/safety settings files.
+        SettingsBackupService.shared.backupAfterSave(name)
     }
 
     func retrieve<Value: JSON>(_ name: String, as type: Value.Type) -> Value? {

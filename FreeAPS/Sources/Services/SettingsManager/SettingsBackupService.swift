@@ -60,6 +60,8 @@ final class SettingsBackupService {
         let fields: [RestoredField]
         /// Set once the user has tapped Keep or Undo on the confirmation screen.
         var resolution: String?
+        /// "iCloud" when the backup came from iCloud Drive (no valid copy was left on the phone); nil = on-phone.
+        var source: String? = nil
     }
 
     private let queue = DispatchQueue(label: "SettingsBackupService.queue", qos: .utility)
@@ -116,6 +118,16 @@ final class SettingsBackupService {
         let data = key.withUnsafeBytes { Data($0) }
         guard case .success = keychain.setData(data, forKey: keychainKey) else { return nil }
         return key
+    }
+
+    /// Read-only lookup that never creates a key. Used by the launch repair, so a new phone whose iCloud
+    /// Keychain has not synced yet does not create a fresh key that would later clash with the synced one.
+    /// (BaseKeychain items are iCloud-Keychain synchronizable by default.)
+    private func existingSigningKey() -> SymmetricKey? {
+        if case let .success(data?) = keychain.getData(forKey: keychainKey), data.count == 32 {
+            return SymmetricKey(data: data)
+        }
+        return nil
     }
 
     private func signedMessage(file: String, savedAtMillis: Int64, payload: Data) -> Data {
@@ -266,6 +278,92 @@ final class SettingsBackupService {
         }
     }
 
+    // MARK: - iCloud restore (used only when the phone has no valid backup)
+
+    /// Longest time the launch repair waits for iCloud. A slow or offline iCloud must not hold up the loop.
+    private let iCloudLookupTimeout: TimeInterval = 5
+    private var iCloudBundleLoaded = false
+    private var iCloudBundle: BackupBundle?
+
+    /// Newest copy of `file` from the iCloud "latest" bundle, only if its signature checks out with this
+    /// phone's key (synced through iCloud Keychain). Loaded at most once per launch.
+    private func iCloudEnvelope(file: String, key: SymmetricKey) -> Envelope? {
+        if !iCloudBundleLoaded {
+            iCloudBundle = loadICloudBundle()
+            iCloudBundleLoaded = true
+        }
+        guard let bundle = iCloudBundle, bundle.schema == schemaVersion else { return nil }
+        guard let envelope = bundle.files.first(where: { $0.file == file }) else { return nil }
+        guard envelope.schema == schemaVersion, isValid(envelope, key: key) else {
+            warning(.service, "SettingsBackup: iCloud copy of \(file) failed the signature check — not restored")
+            return nil
+        }
+        return envelope
+    }
+
+    /// Looks up the iCloud folder without caching (this runs on a helper thread, not the backup queue).
+    private func resolveICloudFolder() -> URL? {
+        guard let container = FileManager().url(forUbiquityContainerIdentifier: nil) else { return nil }
+        return container
+            .appendingPathComponent("Documents", isDirectory: true)
+            .appendingPathComponent("Settings Backups", isDirectory: true)
+    }
+
+    /// Reads iAPS-settings-latest.json from iCloud Drive. On a new phone or after a reinstall the file may not
+    /// be downloaded yet: ask iCloud for it and wait up to `iCloudLookupTimeout`. Returns nil on any failure.
+    private func loadICloudBundle() -> BackupBundle? {
+        final class Box {
+            let lock = NSLock()
+            var bundle: BackupBundle?
+        }
+        let box = Box()
+        let done = DispatchSemaphore(value: 0)
+        let timeout = iCloudLookupTimeout
+
+        DispatchQueue.global(qos: .userInitiated).async { [self] in
+            defer { done.signal() }
+            guard let folder = resolveICloudFolder() else {
+                info(.service, "SettingsBackup: iCloud not available — no iCloud restore possible")
+                return
+            }
+            let latest = folder.appendingPathComponent("iAPS-settings-latest.json")
+            let fm = FileManager()
+            if !fm.fileExists(atPath: latest.path) {
+                try? fm.startDownloadingUbiquitousItem(at: latest)
+                let deadline = Date().addingTimeInterval(timeout)
+                while !fm.fileExists(atPath: latest.path), Date() < deadline {
+                    Thread.sleep(forTimeInterval: 0.25)
+                }
+            }
+            guard fm.fileExists(atPath: latest.path) else {
+                warning(.service, "SettingsBackup: iCloud backup not downloaded in time — not restored this launch")
+                return
+            }
+            var data: Data?
+            var coordinationError: NSError?
+            NSFileCoordinator().coordinate(readingItemAt: latest, options: [], error: &coordinationError) { url in
+                data = try? Data(contentsOf: url)
+            }
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+            guard let data, let bundle = try? decoder.decode(BackupBundle.self, from: data) else {
+                warning(.service, "SettingsBackup: iCloud backup unreadable \(coordinationError.map { "\($0)" } ?? "")")
+                return
+            }
+            box.lock.lock()
+            box.bundle = bundle
+            box.lock.unlock()
+        }
+
+        if done.wait(timeout: .now() + timeout + 2) == .timedOut {
+            warning(.service, "SettingsBackup: iCloud lookup timed out — not restored this launch")
+            return nil
+        }
+        box.lock.lock()
+        defer { box.lock.unlock() }
+        return box.bundle
+    }
+
     private func generationURLs(in folder: URL) -> [URL] {
         let urls = (try? fileManager.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
         return urls.filter { $0.pathExtension == "json" }.sorted { $0.lastPathComponent > $1.lastPathComponent }
@@ -298,6 +396,8 @@ final class SettingsBackupService {
     /// Call once, before SettingsManager reads or saves anything.
     func repairAllAtLaunch() {
         queue.sync {
+            iCloudBundleLoaded = false
+            iCloudBundle = nil
             var events: [RestoreEvent] = []
             if let event = repair(
                 file: OpenAPS.FreeAPS.settings,
@@ -337,6 +437,10 @@ final class SettingsBackupService {
 
             if events.isNotEmpty {
                 appendEvents(events)
+                // A file restored from iCloud gets a fresh on-phone backup, so later launches use the phone copy.
+                for event in events where event.source == "iCloud" {
+                    writeGeneration(file: event.file)
+                }
                 for event in events {
                     warning(
                         .service,
@@ -348,11 +452,13 @@ final class SettingsBackupService {
     }
 
     private func repair<T: JSON>(file: String, as _: T.Type, defaults: [T?]) -> RestoreEvent? {
-        guard let key = signingKey(),
-              let backup = latestValidEnvelope(file: file, key: key),
-              let liveURL = liveFileURL(file),
+        guard let key = existingSigningKey(), let liveURL = liveFileURL(file) else { return nil }
+        // On-phone backup first. iCloud only when the phone has no valid copy (app reinstalled, new phone).
+        let localBackup = latestValidEnvelope(file: file, key: key)
+        guard let backup = localBackup ?? iCloudEnvelope(file: file, key: key),
               let backupValue = try? JSONCoding.decoder.decode(T.self, from: backup.payload)
         else { return nil }
+        let source: String? = localBackup == nil ? "iCloud" : nil
 
         // Case 1: file is gone -> restore the whole file.
         if !fileManager.fileExists(atPath: liveURL.path) {
@@ -360,7 +466,7 @@ final class SettingsBackupService {
             return RestoreEvent(
                 id: UUID(), date: Date(), file: file, reason: "missing", backupSavedAt: backup.savedAt,
                 fields: [RestoredField(key: "", before: nil, after: String(decoding: backup.payload, as: UTF8.self))],
-                resolution: nil
+                resolution: nil, source: source
             )
         }
 
@@ -377,7 +483,7 @@ final class SettingsBackupService {
                     before: String(decoding: currentData, as: UTF8.self),
                     after: String(decoding: backup.payload, as: UTF8.self)
                 )],
-                resolution: nil
+                resolution: nil, source: source
             )
         }
 
@@ -425,7 +531,7 @@ final class SettingsBackupService {
             else { return nil }
             return RestoreEvent(
                 id: UUID(), date: Date(), file: file, reason: "reset-to-default", backupSavedAt: backup.savedAt,
-                fields: fields.sorted { $0.key < $1.key }, resolution: nil
+                fields: fields.sorted { $0.key < $1.key }, resolution: nil, source: source
             )
         }
 
@@ -442,7 +548,7 @@ final class SettingsBackupService {
                 before: String(decoding: currentData, as: UTF8.self),
                 after: String(decoding: backup.payload, as: UTF8.self)
             )],
-            resolution: nil
+            resolution: nil, source: source
         )
     }
 

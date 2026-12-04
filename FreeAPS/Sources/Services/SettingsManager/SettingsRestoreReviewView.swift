@@ -160,7 +160,8 @@ struct SettingsRestoreReviewView: View {
         case "unreadable": reason = "File could not be read"
         default: reason = "Values had been reset to factory defaults"
         }
-        return "\(reason). Restored from the backup saved \(event.backupSavedAt.formatted(date: .abbreviated, time: .shortened))."
+        let from = event.source == "iCloud" ? "the iCloud backup" : "the backup"
+        return "\(reason). Restored from \(from) saved \(event.backupSavedAt.formatted(date: .abbreviated, time: .shortened))."
     }
 
     private func fileTitle(_ file: String) -> String {

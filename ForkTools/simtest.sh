@@ -1,6 +1,6 @@
 #!/bin/bash
 # Fork test helper (weekly-report branch) — iOS SIMULATOR ONLY. Never points at a phone.
-# Usage: ForkTools/simtest.sh show | status | backups | icloud | stop | start | reset | delete | break
+# Usage: ForkTools/simtest.sh show | status | backups | icloud | stop | start | reinstall | reset | delete | break
 # reset / delete / break close the app first by themselves; start it again with "start" or by tapping its icon.
 set -e
 cd "$(dirname "$0")/.."
@@ -34,6 +34,9 @@ PY2
            if [ -z "$D" ]; then echo "No iCloud folder for iAPS in this simulator yet (iCloud off, not signed in, or no save since)."; exit 0; fi
            echo "iCloud folder: ${D##*/}"
            ls -l "$D/Documents/Settings Backups" 2>/dev/null | awk 'NR>1{print "  "$6" "$7" "$8"  "$9}' || echo "  (no Settings Backups folder yet)";;
+  reinstall) stopapp; T="/tmp/iaps-reinstall-$(date +%s)"; mkdir -p "$T"
+           mv "$S" "$T/" 2>/dev/null || true; mv "$BK" "$T/SettingsBackup" 2>/dev/null || true
+           echo "Removed the app settings file AND all on-phone backups (simulates delete + reinstall). Saved to $T";;
   stop)    stopapp; echo "App closed.";;
   start)   xcrun simctl launch booted "$BID" >/dev/null && echo "App started.";;
   reset)   stopapp; python3 - "$S" <<'PY'
@@ -42,5 +45,5 @@ PY
            echo "Set Auto ISF Max back to factory default 1.2 (simulates the Oct 2 reset). Now: $(val)";;
   delete)  stopapp; mv "$S" "/tmp/freeaps_settings.removed-$(date +%s).json"; echo "Moved the settings file away (simulates a lost file).";;
   break)   stopapp; echo 'this is not json' > "$S"; echo "Overwrote the settings file with junk (simulates a corrupt file).";;
-  *)       echo "Usage: $0 show | status | backups | icloud | stop | start | reset | delete | break"; exit 1;;
+  *)       echo "Usage: $0 show | status | backups | icloud | stop | start | reinstall | reset | delete | break"; exit 1;;
 esac

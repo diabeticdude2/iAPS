@@ -11,3 +11,9 @@ The live iAPS on the phone stays untouched. The test build installs as a SEPARAT
 - [ ] **Deny Apple Health** when the test app asks (it writes BG, carbs, insulin).
 - [ ] **Online Backup (open-iaps.app) OFF** in the test app.
 - [ ] First test on the phone = settings import into the blank test app.
+
+## New phone / reinstall (settings restore from iCloud)
+
+- Before opening iAPS on a NEW phone, make sure iCloud Keychain has finished syncing (Settings → your name → iCloud → Passwords and Keychain is on, and your saved passwords show up). The iCloud settings backup can only be verified with the signing key from iCloud Keychain.
+- If iAPS is opened before the key arrives, it will not restore from iCloud that time. Do NOT change any settings; close and reopen iAPS once the keychain has synced.
+- Any iCloud copy that fails the signature check is never restored automatically.

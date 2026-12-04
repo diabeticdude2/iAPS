@@ -10,6 +10,8 @@ extension Settings {
         @State private var showShareSheet = false
         @State private var entity: String = "Readings"
         @State private var deletionAlert = false
+        /// Fork (weekly-report): "Import Settings from File" screen.
+        @State private var showSettingsImport = false
 
         @FetchRequest(
             entity: VNr.entity(),
@@ -28,6 +30,17 @@ extension Settings {
         init(resolver: Resolver) {
             self.resolver = resolver
             _state = StateObject(wrappedValue: StateModel(resolver: resolver))
+        }
+
+        /// Fork (weekly-report): SettingsManager keeps the app settings in memory; reload them after an
+        /// import or undo rewrote the file. The other settings files are read from disk on every use.
+        private func reloadAfterSettingsImport(file: String) {
+            guard file == OpenAPS.FreeAPS.settings,
+                  let manager = resolver.resolve(SettingsManager.self),
+                  let storage = resolver.resolve(FileStorage.self),
+                  let reloaded = storage.retrieve(OpenAPS.FreeAPS.settings, as: FreeAPSSettings.self)
+            else { return }
+            manager.settings = reloaded
         }
 
         var body: some View {
@@ -81,6 +94,8 @@ extension Settings {
                         Text("Insulin Sensitivities").navigationLink(to: .isfEditor, from: self)
                         Text("Carb Ratios").navigationLink(to: .crEditor, from: self)
                         Text("Target Glucose").navigationLink(to: .targetsEditor, from: self)
+                        // Fork (weekly-report): restore settings from an iAPS-settings-….json backup file.
+                        Button("Import Settings from File") { showSettingsImport = true }
                     } header: { Text("Configuration") }
 
                     Section {
@@ -259,6 +274,9 @@ extension Settings {
             }
             .sheet(isPresented: $showShareSheet) {
                 ShareSheet(activityItems: state.logItems())
+            }
+            .sheet(isPresented: $showSettingsImport) {
+                SettingsImportView(onFileChanged: { reloadAfterSettingsImport(file: $0) })
             }
             .alert(isPresented: $deletionAlert) {
                 alert(entity: entity)

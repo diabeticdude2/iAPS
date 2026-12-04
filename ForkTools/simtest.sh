@@ -1,6 +1,6 @@
 #!/bin/bash
 # Fork test helper (weekly-report branch) — iOS SIMULATOR ONLY. Never points at a phone.
-# Usage: ForkTools/simtest.sh show | status | backups | icloud | stop | start | reinstall | reset | delete | break
+# Usage: ForkTools/simtest.sh show | status | files | backups | icloud | stop | start | reinstall | snapshot | badsnapshot | reset | delete | break
 # reset / delete / break close the app first by themselves; start it again with "start" or by tapping its icon.
 set -e
 cd "$(dirname "$0")/.."
@@ -37,6 +37,38 @@ PY2
   reinstall) stopapp; T="/tmp/iaps-reinstall-$(date +%s)"; mkdir -p "$T"
            mv "$S" "$T/" 2>/dev/null || true; mv "$BK" "$T/SettingsBackup" 2>/dev/null || true
            echo "Removed the app settings file AND all on-phone backups (simulates delete + reinstall). Saved to $T";;
+  snapshot|badsnapshot)
+           DEV="${APP%%/Containers/*}"
+           L=$(ls -d "$DEV/Library/Mobile Documents/"*FreeAPS*/Documents/"Settings Backups"/iAPS-settings-latest.json 2>/dev/null | head -1)
+           [ -n "$L" ] || { echo "No iCloud backup found yet. Save a setting in the app first."; exit 1; }
+           OUT="$APP/Documents/import-test-$1.json"
+           python3 - "$L" "$OUT" "$1" <<'PY2'
+import json,sys,base64
+src,out,mode=sys.argv[1:]
+b=json.load(open(src))
+done=[]
+if mode=="badsnapshot":
+    for e in b["files"]:
+        p=json.loads(base64.b64decode(e["payload"]))
+        if e["file"]=="settings/settings.json":
+            p["maxBolus"]=50; done.append("Max Bolus 50 (out of range)")
+        if e["file"]=="freeaps/freeaps_settings.json":
+            p["smbDeliveryRatioMax"]=1.5; p["autoisf_max"]=1.9
+            done += ["SMB ratio max 1.5 (out of range)","Auto ISF Max 1.9 (in range)"]
+        e["payload"]=base64.b64encode(json.dumps(p).encode()).decode()
+json.dump(b,open(out,"w"),indent=2)
+print("Wrote",out.split("/")[-1],"-> Files app: On My iPhone > iAPS")
+print("Files in this backup:",", ".join(e["file"] for e in b["files"]))
+if mode=="badsnapshot":
+    print("Edited:",", ".join(done) if done else "nothing","- signature now invalid.")
+    if "settings/settings.json" not in [e["file"] for e in b["files"]]:
+        print("NOTE: no pump settings in this backup, so Max Bolus could not be edited.")
+PY2
+           ;;
+  files)   for f in freeaps/freeaps_settings.json settings/settings.json preferences.json settings/basal_profile.json settings/insulin_sensitivities.json settings/carb_ratios.json settings/bg_targets.json; do
+             if [ -f "$APP/Documents/$f" ]; then echo "  present  $f"; else echo "  MISSING  $f"; fi
+           done
+           [ -f "$APP/Documents/settings/settings.json" ] && echo "Pump settings: $(cat "$APP/Documents/settings/settings.json" | tr -d '\n ')";;
   stop)    stopapp; echo "App closed.";;
   start)   xcrun simctl launch booted "$BID" >/dev/null && echo "App started.";;
   reset)   stopapp; python3 - "$S" <<'PY'
@@ -45,5 +77,5 @@ PY
            echo "Set Auto ISF Max back to factory default 1.2 (simulates the Oct 2 reset). Now: $(val)";;
   delete)  stopapp; mv "$S" "/tmp/freeaps_settings.removed-$(date +%s).json"; echo "Moved the settings file away (simulates a lost file).";;
   break)   stopapp; echo 'this is not json' > "$S"; echo "Overwrote the settings file with junk (simulates a corrupt file).";;
-  *)       echo "Usage: $0 show | status | backups | icloud | stop | start | reinstall | reset | delete | break"; exit 1;;
+  *)       echo "Usage: $0 show | status | files | backups | icloud | stop | start | reinstall | snapshot | badsnapshot | reset | delete | break"; exit 1;;
 esac

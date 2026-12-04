@@ -448,6 +448,17 @@ final class SettingsBackupService {
                     )
                 }
             }
+
+            // Every watched file gets a backup, not only files saved since this build was installed.
+            // Otherwise a setting that was never edited would be in no backup at all (found 2026-12-03:
+            // pump settings, preferences and profiles were missing from the iCloud copy).
+            // Only when a signing key already exists, so a new phone never creates a key before
+            // iCloud Keychain has synced; the first real save creates it.
+            if let key = existingSigningKey() {
+                for file in Self.watchedFiles.sorted() where latestValidEnvelope(file: file, key: key) == nil {
+                    writeGeneration(file: file)
+                }
+            }
         }
     }
 
@@ -678,5 +689,295 @@ final class SettingsBackupService {
 
     private func isEqual(_ lhs: Any, _ rhs: Any) -> Bool {
         (lhs as AnyObject).isEqual(rhs as AnyObject)
+    }
+}
+
+// MARK: - Manual import from a backup file (fork, weekly-report branch)
+
+/// "Import settings from file": reads an `iAPS-settings-*.json` bundle (the same format written to iCloud
+/// Drive), shows every difference against the current settings, and writes only the values the user picks.
+///
+/// Rules (James, 2026-12-03):
+/// - Range limits come only from iAPS itself (code or help text) or from what the setting means.
+///   Settings without a known limit are shown old → new with no range warning.
+/// - A value outside its limit is never written. It is listed at the end with the allowed range and a
+///   suggested value (the nearest limit), so it can be entered by hand if wanted.
+/// - A file whose signature does not check out with this phone's key (another phone, the test app) is
+///   marked "not verified" and none of its values are pre-selected.
+extension SettingsBackupService {
+    struct Limit {
+        let min: Decimal?
+        let max: Decimal?
+        /// Where the limit comes from, shown to the user.
+        let source: String
+
+        func contains(_ value: Decimal) -> Bool {
+            if let min, value < min { return false }
+            if let max, value > max { return false }
+            return true
+        }
+
+        func nearest(_ value: Decimal) -> Decimal {
+            if let min, value < min { return min }
+            if let max, value > max { return max }
+            return value
+        }
+
+        var text: String {
+            switch (min, max) {
+            case let (min?, max?): return "\(min)–\(max)"
+            case let (min?, nil): return "at least \(min)"
+            case let (nil, max?): return "at most \(max)"
+            default: return "any"
+            }
+        }
+    }
+
+    struct ImportChange: Identifiable {
+        /// "file|key"
+        let id: String
+        let file: String
+        /// Top-level key; "" = the whole file (files that are not a dictionary, e.g. the basal profile).
+        let key: String
+        /// JSON text of the value now on the phone (nil if the file was missing / the key absent).
+        let current: String?
+        /// JSON text of the value in the backup file.
+        let imported: String
+        let limit: Limit?
+        let outOfRange: Bool
+        /// Nearest allowed value, only for out-of-range values.
+        let suggested: String?
+    }
+
+    struct ImportFile: Identifiable {
+        var id: String { file }
+        let file: String
+        /// True when the backup's signature checks out with this phone's signing key.
+        let verified: Bool
+        let savedAt: Date
+        let changes: [ImportChange]
+        /// The backup's copy of the file, re-encoded in the app's own format.
+        let importedData: Data
+    }
+
+    struct ImportPreview {
+        let createdAt: Date
+        let appVersion: String
+        let files: [ImportFile]
+        /// Files in the backup that could not be read as iAPS settings.
+        let problems: [String]
+
+        var outOfRange: [ImportChange] { files.flatMap(\.changes).filter(\.outOfRange) }
+    }
+
+    enum ImportError: LocalizedError {
+        case unreadable
+        case wrongFormat
+
+        var errorDescription: String? {
+            switch self {
+            case .unreadable: return "The file could not be opened."
+            case .wrongFormat: return "This is not an iAPS settings backup (iAPS-settings-….json)."
+            }
+        }
+    }
+
+    /// Limits that come from iAPS itself or from what the setting means. Nothing else is range-checked.
+    static func limit(file: String, key: String, in values: [String: Any]) -> Limit? {
+        switch file {
+        case OpenAPS.Settings.settings:
+            if key == "maxBolus" { return Limit(min: 0, max: 30, source: "Omnipod maximum bolus") }
+        case OpenAPS.FreeAPS.settings:
+            switch key {
+            case "smbDeliveryRatioMax",
+                 "smbDeliveryRatioMin":
+                return Limit(min: 0, max: 1, source: "share of the insulin needed; above 1 would over-deliver")
+            case "autoisf_max": return Limit(min: 1, max: nil, source: "upper ISF limit cannot be below 1")
+            case "autoisf_min": return Limit(min: 0, max: 1, source: "lower ISF limit cannot be above 1")
+            case "ketoProtectBasalPercent": return Limit(min: 5, max: 50, source: "Auto ISF help text")
+            case "ketoProtectBasalAbsolut": return Limit(min: 0, max: 2, source: "Auto ISF help text")
+            default: break
+            }
+        case OpenAPS.Settings.preferences:
+            // The dosing engine clamps a custom peak time to these bounds; it ignores the value otherwise.
+            if key == "insulinPeakTime", (values["useCustomPeakTime"] as? Bool) == true {
+                switch values["curve"] as? String {
+                case "rapid-acting": return Limit(min: 50, max: 120, source: "dosing engine limit (rapid-acting)")
+                case "ultra-rapid": return Limit(min: 35, max: 100, source: "dosing engine limit (ultra-rapid)")
+                default: break
+                }
+            }
+        default: break
+        }
+        return nil
+    }
+
+    /// Reads a backup file picked in Files and compares it with the settings now on the phone.
+    func previewImport(from url: URL) throws -> ImportPreview {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+
+        var data: Data?
+        var coordinationError: NSError?
+        NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordinationError) { readURL in
+            data = try? Data(contentsOf: readURL)
+        }
+        guard let data else { throw ImportError.unreadable }
+
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        guard let bundle = try? decoder.decode(BackupBundle.self, from: data), bundle.schema == schemaVersion
+        else { throw ImportError.wrongFormat }
+
+        return queue.sync {
+            let key = existingSigningKey()
+            var files: [ImportFile] = []
+            var problems: [String] = []
+
+            for envelope in bundle.files.sorted(by: { $0.file < $1.file }) {
+                guard Self.watchedFiles.contains(envelope.file), envelope.schema == schemaVersion else { continue }
+                guard let importedData = reencode(file: envelope.file, data: envelope.payload),
+                      let importedObject = try? JSONSerialization.jsonObject(with: importedData)
+                else {
+                    problems.append(envelope.file)
+                    continue
+                }
+                let verified = key.map { isValid(envelope, key: $0) } ?? false
+
+                // What is on the phone now; a missing or unreadable file counts as factory defaults.
+                let liveData = liveFileURL(envelope.file).flatMap { try? Data(contentsOf: $0) }
+                let currentData = liveData.flatMap { reencode(file: envelope.file, data: $0) }
+                    ?? defaultsData(file: envelope.file)
+                let currentObject = currentData.flatMap { try? JSONSerialization.jsonObject(with: $0) }
+
+                var changes: [ImportChange] = []
+                if let importedDict = importedObject as? [String: Any] {
+                    let currentDict = currentObject as? [String: Any] ?? [:]
+                    for field in importedDict.keys.sorted() {
+                        guard let importedValue = importedDict[field] else { continue }
+                        let currentValue = currentDict[field]
+                        if let currentValue, isEqual(currentValue, importedValue) { continue }
+
+                        let limit = Self.limit(file: envelope.file, key: field, in: importedDict)
+                        var outOfRange = false
+                        var suggested: String?
+                        if let limit, let number = importedValue as? NSNumber, !limit.contains(number.decimalValue) {
+                            outOfRange = true
+                            suggested = "\(limit.nearest(number.decimalValue))"
+                        }
+                        changes.append(ImportChange(
+                            id: "\(envelope.file)|\(field)",
+                            file: envelope.file,
+                            key: field,
+                            current: currentValue.flatMap { jsonText($0) },
+                            imported: jsonText(importedValue) ?? "",
+                            limit: limit,
+                            outOfRange: outOfRange,
+                            suggested: suggested
+                        ))
+                    }
+                } else if currentObject.map({ !isEqual($0, importedObject) }) ?? true {
+                    changes.append(ImportChange(
+                        id: "\(envelope.file)|",
+                        file: envelope.file,
+                        key: "",
+                        current: currentObject.flatMap { jsonText($0) },
+                        imported: jsonText(importedObject) ?? "",
+                        limit: nil,
+                        outOfRange: false,
+                        suggested: nil
+                    ))
+                }
+
+                files.append(ImportFile(
+                    file: envelope.file,
+                    verified: verified,
+                    savedAt: envelope.savedAt,
+                    changes: changes,
+                    importedData: importedData
+                ))
+            }
+            return ImportPreview(
+                createdAt: bundle.createdAt,
+                appVersion: bundle.appVersion,
+                files: files,
+                problems: problems
+            )
+        }
+    }
+
+    /// Writes the chosen changes. Out-of-range values are never written, whatever is selected.
+    /// Returns the restore events (also saved to the log) so the review screen can offer Undo.
+    func applyImport(_ preview: ImportPreview, selected: Set<String>) -> [RestoreEvent] {
+        queue.sync {
+            var events: [RestoreEvent] = []
+            for importFile in preview.files {
+                let chosen = importFile.changes.filter { selected.contains($0.id) && !$0.outOfRange }
+                guard chosen.isNotEmpty, let liveURL = liveFileURL(importFile.file) else { continue }
+
+                let finalData: Data?
+                if chosen.contains(where: { $0.key.isEmpty }) {
+                    finalData = importFile.importedData
+                } else {
+                    let liveData = (try? Data(contentsOf: liveURL)).flatMap { reencode(file: importFile.file, data: $0) }
+                    guard let baseData = liveData ?? defaultsData(file: importFile.file),
+                          var dict = (try? JSONSerialization.jsonObject(with: baseData)) as? [String: Any],
+                          let importedDict = (try? JSONSerialization.jsonObject(with: importFile.importedData))
+                          as? [String: Any]
+                    else { continue }
+                    for change in chosen {
+                        dict[change.key] = importedDict[change.key]
+                    }
+                    // The merged file must still decode as the real settings type before it is written.
+                    finalData = (try? JSONSerialization.data(withJSONObject: normalisedNumbers(dict)))
+                        .flatMap { reencode(file: importFile.file, data: $0) }
+                }
+                guard let finalData, write(finalData, to: liveURL) else {
+                    warning(.service, "SettingsBackup: import of \(importFile.file) failed")
+                    continue
+                }
+                writeGeneration(file: importFile.file)
+                events.append(RestoreEvent(
+                    id: UUID(), date: Date(), file: importFile.file, reason: "manual-import",
+                    backupSavedAt: importFile.savedAt,
+                    fields: chosen.map { RestoredField(key: $0.key, before: $0.current, after: $0.imported) },
+                    resolution: nil,
+                    source: importFile.verified ? "file" : "file-unverified"
+                ))
+            }
+            if events.isNotEmpty {
+                appendEvents(events)
+                for event in events {
+                    warning(.service, "SettingsBackup: imported \(event.file) fields: \(event.fields.map(\.key))")
+                }
+            }
+            return events
+        }
+    }
+
+    /// Decodes as the real settings type and re-encodes in the app's own format; nil if it is not valid.
+    private func reencode(file: String, data: Data) -> Data? {
+        func run<T: JSON>(_: T.Type) -> Data? {
+            guard let value = try? JSONCoding.decoder.decode(T.self, from: data) else { return nil }
+            return try? JSONCoding.encoder.encode(value)
+        }
+        switch file {
+        case OpenAPS.FreeAPS.settings: return run(FreeAPSSettings.self)
+        case OpenAPS.Settings.settings: return run(PumpSettings.self)
+        case OpenAPS.Settings.preferences: return run(Preferences.self)
+        case OpenAPS.Settings.basalProfile: return run([BasalProfileEntry].self)
+        case OpenAPS.Settings.insulinSensitivities: return run(InsulinSensitivities.self)
+        case OpenAPS.Settings.carbRatios: return run(CarbRatios.self)
+        case OpenAPS.Settings.bgTargets: return run(BGTargets.self)
+        default: return nil
+        }
+    }
+
+    private func defaultsData(file: String) -> Data? {
+        switch file {
+        case OpenAPS.FreeAPS.settings: return try? JSONCoding.encoder.encode(FreeAPSSettings())
+        case OpenAPS.Settings.preferences: return try? JSONCoding.encoder.encode(Preferences())
+        default: return reencode(file: file, data: Data(OpenAPS.defaults(for: file).utf8))
+        }
     }
 }

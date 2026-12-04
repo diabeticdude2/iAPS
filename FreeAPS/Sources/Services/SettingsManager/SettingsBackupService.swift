@@ -177,6 +177,93 @@ final class SettingsBackupService {
         let target = folder.appendingPathComponent(String(format: "%013lld.json", millis))
         try? data.write(to: target, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         pruneGenerations(in: folder)
+        // Always async on the backup queue: the first iCloud lookup can block, and undo() calls
+        // writeGeneration from the main thread.
+        queue.async { [weak self] in self?.mirrorToICloud(key: key) }
+    }
+
+    // MARK: - iCloud copy (off-phone backup)
+
+    /// One file holding the newest signed copy of every watched settings file. This is what gets written
+    /// to iCloud Drive and what "Import settings from file" reads.
+    struct BackupBundle: Codable {
+        let schema: Int
+        let createdAt: Date
+        let appVersion: String
+        let bundleIdentifier: String
+        let files: [Envelope]
+    }
+
+    /// Resolved on the backup queue: Apple says this call can block and must stay off the main thread.
+    /// nil when iCloud is signed out, iCloud Drive is off, or the iCloud capability is missing.
+    /// A found folder is cached; a miss is NOT cached, so the next save retries (e.g. after the user
+    /// turns iCloud Drive on while the app is running).
+    private var cachedICloudFolder: URL?
+    private var iCloudBackupFolder: URL? {
+        if let cachedICloudFolder { return cachedICloudFolder }
+        guard let container = fileManager.url(forUbiquityContainerIdentifier: nil) else {
+            info(.service, "SettingsBackup: iCloud not available — keeping on-phone backups only")
+            return nil
+        }
+        let folder = container
+            .appendingPathComponent("Documents", isDirectory: true)
+            .appendingPathComponent("Settings Backups", isDirectory: true)
+        try? fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
+        cachedICloudFolder = folder
+        return folder
+    }
+
+    private let iCloudDailyCopiesKept = 30
+
+    private func mirrorToICloud(key: SymmetricKey) {
+        guard let folder = iCloudBackupFolder else { return }
+        let envelopes = Self.watchedFiles.sorted().compactMap { latestValidEnvelope(file: $0, key: key) }
+        guard envelopes.isNotEmpty else { return }
+
+        let bundle = BackupBundle(
+            schema: schemaVersion,
+            createdAt: Date(),
+            appVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?",
+            bundleIdentifier: Bundle.main.bundleIdentifier ?? "?",
+            files: envelopes
+        )
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        guard let data = try? encoder.encode(bundle) else { return }
+
+        let dayFormatter = DateFormatter()
+        dayFormatter.locale = Locale(identifier: "en_US_POSIX")
+        dayFormatter.dateFormat = "yyyy-MM-dd"
+        let daily = folder.appendingPathComponent("iAPS-settings-\(dayFormatter.string(from: Date())).json")
+        let latest = folder.appendingPathComponent("iAPS-settings-latest.json")
+        coordinatedWrite(data, to: latest)
+        coordinatedWrite(data, to: daily)
+        pruneICloudDailyCopies(in: folder)
+    }
+
+    /// iCloud files must be written through NSFileCoordinator so the sync daemon sees a consistent file.
+    private func coordinatedWrite(_ data: Data, to url: URL) {
+        var coordinationError: NSError?
+        NSFileCoordinator().coordinate(writingItemAt: url, options: .forReplacing, error: &coordinationError) { target in
+            do { try data.write(to: target, options: [.atomic]) }
+            catch { warning(.service, "SettingsBackup: iCloud write failed for \(url.lastPathComponent): \(error)") }
+        }
+        if let coordinationError {
+            warning(.service, "SettingsBackup: iCloud coordination failed: \(coordinationError)")
+        }
+    }
+
+    private func pruneICloudDailyCopies(in folder: URL) {
+        let dailies = ((try? fileManager.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [])
+            .filter { $0.lastPathComponent.hasPrefix("iAPS-settings-20") && $0.pathExtension == "json" }
+            .sorted { $0.lastPathComponent > $1.lastPathComponent }
+        for url in dailies.dropFirst(iCloudDailyCopiesKept) {
+            var error: NSError?
+            NSFileCoordinator().coordinate(writingItemAt: url, options: .forDeleting, error: &error) { target in
+                try? fileManager.removeItem(at: target)
+            }
+        }
     }
 
     private func generationURLs(in folder: URL) -> [URL] {

@@ -359,6 +359,7 @@
 		AA0100030003000000000003 /* SpeechRecognitionService.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0100010001000000000001 /* SpeechRecognitionService.swift */; };
 		AA0100040004000000000004 /* VoiceInputView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0100020002000000000002 /* VoiceInputView.swift */; };
 		ACB44B97E11E1B7193CB1C61 /* SettingsBackupService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44071031603577838AFB006E /* SettingsBackupService.swift */; };
+		24D8E97B583379BB80E53D3F /* DailyExportService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EF7DBDBE9784D1726EE5EE2 /* DailyExportService.swift */; };
 		AD3D2CD42CD01B9EB8F26522 /* PumpConfigDataFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF65DA88F972B56090AD6AC3 /* PumpConfigDataFlow.swift */; };
 		B66D0F5F43AFE37E3EE56C24 /* SettingsRestoreReviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E844A37429E4995A03C4CCB /* SettingsRestoreReviewView.swift */; };
 		B7C465E9472624D8A2BE2A6A /* CalibrationsDataFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA241FB1663EC96FDBE64C8A /* CalibrationsDataFlow.swift */; };
@@ -1023,6 +1024,7 @@
 		3F8A87AA037BD079BA3528BA /* ConfigEditorDataFlow.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ConfigEditorDataFlow.swift; sourceTree = "<group>"; };
 		42369F66CF91F30624C0B3A6 /* BasalProfileEditorProvider.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BasalProfileEditorProvider.swift; sourceTree = "<group>"; };
 		44071031603577838AFB006E /* SettingsBackupService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsBackupService.swift; sourceTree = "<group>"; };
+		5EF7DBDBE9784D1726EE5EE2 /* DailyExportService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DailyExportService.swift; sourceTree = "<group>"; };
 		44080E4709E3AE4B73054563 /* ConfigEditorProvider.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ConfigEditorProvider.swift; sourceTree = "<group>"; };
 		47DFCE895C930F784EF11843 /* CalibrationsStateModel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CalibrationsStateModel.swift; sourceTree = "<group>"; };
 		4DD795BA46B193644D48138C /* TargetsEditorRootView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TargetsEditorRootView.swift; sourceTree = "<group>"; };
@@ -1857,6 +1859,7 @@
 				38E87406274F9AA500975559 /* UserNotifiactions */,
 				3862CC2C2743F9DC00BF832C /* Calendar */,
 				38AEE75025F021F10013F05B /* SettingsManager */,
+				4E40EC52D07D61629576885C /* DailyExport */,
 				38B4F3C425E5016800E76A18 /* Notifications */,
 				3811DE9225C9D88200A708ED /* Appearance */,
 				3811DE9425C9D88200A708ED /* Network */,
@@ -2282,6 +2285,14 @@
 				F29FC35E2E7F6EF800DC04FE /* DateExtensions.swift */,
 			);
 			path = Extensions;
+			sourceTree = "<group>";
+		};
+		4E40EC52D07D61629576885C /* DailyExport */ = {
+			isa = PBXGroup;
+			children = (
+				5EF7DBDBE9784D1726EE5EE2 /* DailyExportService.swift */,
+			);
+			path = DailyExport;
 			sourceTree = "<group>";
 		};
 		38AEE75025F021F10013F05B /* SettingsManager */ = {
@@ -3456,6 +3467,7 @@
 				F2EE83C12E739AE500D7177E /* CalendarShareDataFlow.swift in Sources */,
 				38AEE75225F022080013F05B /* SettingsManager.swift in Sources */,
 				ACB44B97E11E1B7193CB1C61 /* SettingsBackupService.swift in Sources */,
+				24D8E97B583379BB80E53D3F /* DailyExportService.swift in Sources */,
 				B66D0F5F43AFE37E3EE56C24 /* SettingsRestoreReviewView.swift in Sources */,
 				3894873A2614928B004DF424 /* DispatchTimer.swift in Sources */,
 				3895E4C625B9E00D00214B37 /* Preferences.swift in Sources */,

@@ -49,6 +49,8 @@ final class BaseFileStorage: FileStorage, Injectable {
         }
         // Fork (weekly-report): keep a signed shadow copy of dosing/safety settings files.
         SettingsBackupService.shared.backupAfterSave(name)
+        // Fork (weekly-report): copy each pump history save into the per-day archive for the daily export.
+        DailyExportService.shared.fileSaved(name)
     }
 
     func retrieve<Value: JSON>(_ name: String, as type: Value.Type) -> Value? {

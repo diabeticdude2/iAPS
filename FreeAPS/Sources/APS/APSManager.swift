@@ -307,6 +307,9 @@ final class BaseAPSManager: APSManager, Injectable {
             loopStats(loopStatRecord: loopStatRecord, error: nil)
         }
 
+        // Fork (weekly-report): write any finished day's export file (throttled, runs off the loop's thread).
+        DailyExportService.shared.loopCompleted()
+
         if settings.closedLoop {
             reportEnacted(received: error == nil)
         }

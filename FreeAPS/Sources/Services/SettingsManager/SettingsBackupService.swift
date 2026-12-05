@@ -981,3 +981,46 @@ extension SettingsBackupService {
         }
     }
 }
+
+// MARK: - Factory-default check for the daily export (fork, weekly-report branch)
+
+extension SettingsBackupService {
+    /// True when `value` equals the factory default of `key` in `file` (or of the whole file when `key` is nil).
+    /// Used by DailyExportService to flag settings that changed back to a factory default.
+    func isFactoryDefault(file: String, key: String?, value: Any) -> Bool {
+        var candidates: [Data] = []
+        if let data = defaultsData(file: file) { candidates.append(data) }
+        if let data = reencode(file: file, data: Data(OpenAPS.defaults(for: file).utf8)) { candidates.append(data) }
+        for data in candidates {
+            guard let object = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) else { continue }
+            if let key {
+                if let dict = object as? [String: Any], let defaultValue = dict[key],
+                   Self.looselyEqual(defaultValue, value) { return true }
+            } else if Self.looselyEqual(object, value) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// JSON equality that treats 2.2 and 2.2000000000000002 as the same number and keeps true/false apart from 1/0.
+    static func looselyEqual(_ lhs: Any?, _ rhs: Any?) -> Bool {
+        switch (lhs, rhs) {
+        case (nil, nil): return true
+        case (_, nil),
+             (nil, _): return false
+        case let (a as NSNumber, b as NSNumber):
+            let aBool = CFGetTypeID(a) == CFBooleanGetTypeID()
+            let bBool = CFGetTypeID(b) == CFBooleanGetTypeID()
+            if aBool || bBool { return aBool == bBool && a.boolValue == b.boolValue }
+            return abs(a.doubleValue - b.doubleValue) < 1E-6
+        case let (a as String, b as String): return a == b
+        case (is NSNull, is NSNull): return true
+        case let (a as [Any], b as [Any]):
+            return a.count == b.count && zip(a, b).allSatisfy { looselyEqual($0, $1) }
+        case let (a as [String: Any], b as [String: Any]):
+            return Set(a.keys) == Set(b.keys) && a.allSatisfy { looselyEqual($0.value, b[$0.key]) }
+        default: return false
+        }
+    }
+}

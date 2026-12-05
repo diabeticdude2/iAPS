@@ -12,6 +12,8 @@ extension Settings {
         @State private var deletionAlert = false
         /// Fork (weekly-report): "Import Settings from File" screen.
         @State private var showSettingsImport = false
+        /// Fork (weekly-report): "Create Report" screen (on-demand weekly/90-day report).
+        @State private var showCreateReport = false
 
         @FetchRequest(
             entity: VNr.entity(),
@@ -96,6 +98,8 @@ extension Settings {
                         Text("Target Glucose").navigationLink(to: .targetsEditor, from: self)
                         // Fork (weekly-report): restore settings from an iAPS-settings-….json backup file.
                         Button("Import Settings from File") { showSettingsImport = true }
+                        // Fork (weekly-report): on-demand report (this week, 7/14/30/90 days) to share or save.
+                        Button("Create Report") { showCreateReport = true }
                     } header: { Text("Configuration") }
 
                     Section {
@@ -277,6 +281,9 @@ extension Settings {
             }
             .sheet(isPresented: $showSettingsImport) {
                 SettingsImportView(onFileChanged: { reloadAfterSettingsImport(file: $0) })
+            }
+            .sheet(isPresented: $showCreateReport) {
+                CreateReportView()
             }
             .alert(isPresented: $deletionAlert) {
                 alert(entity: entity)

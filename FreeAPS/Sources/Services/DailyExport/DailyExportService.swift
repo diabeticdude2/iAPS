@@ -158,7 +158,8 @@ final class DailyExportService {
         )
 
         // First day with any loop data, so the first run does not write empty files for days before iAPS ran.
-        let firstDataDay = earliestDataDate().map { calendar.startOfDay(for: $0) } ?? today
+        let firstData = earliestDataDate()
+        let firstDataDay = firstData.map { calendar.startOfDay(for: $0) } ?? today
         var day = max(windowStart, firstDataDay)
         var written: [String] = []
         while day < today {
@@ -182,6 +183,9 @@ final class DailyExportService {
         prune(folder: exports, prefix: "iAPS-daily-", before: windowStart)
         if let archive = pumpArchiveURL { prune(folder: archive, prefix: "pump-", before: windowStart) }
         syncToICloud(windowStart: windowStart)
+
+        // Feature 2, part 2: automatic weekly report (Friday 9 AM to Friday 9 AM).
+        runWeeklyPass(firstData: firstData)
     }
 
     private func earliestDataDate() -> Date? {
@@ -698,4 +702,572 @@ final class DailyExportService {
             writeExport(for: today, reason: "test-partial-today", fileName: "iAPS-daily-TEST-today.json")
         }
     #endif
+}
+
+// MARK: - Reports: weekly (automatic, Friday 9 AM) and on demand — feature 2, part 2
+
+/// Fork addition (weekly-report branch).
+///
+/// - Automatic weekly report: covers Friday 9 AM to Friday 9 AM, written by the first loop after Friday 9 AM.
+///   Missed Fridays (phone off, app closed) are caught up, up to 13 weeks back. Weekly files are never deleted
+///   in iCloud ("Weekly Reports"): they are the long-term record for monthly/yearly reviews.
+/// - On demand (Settings > Create Report): this week so far, last 7/14/30/90 days. Saved to iCloud "Reports"
+///   and shared with the share sheet; deleted after 90 days.
+/// - Every report is two files: the full raw data plus summary, and a small summary-only file that is easy to
+///   attach in a chat.
+extension DailyExportService {
+    enum ReportRange: String, CaseIterable, Identifiable {
+        case thisWeek
+        case last7
+        case last14
+        case last30
+        case last90
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .thisWeek: return "This week so far (since Friday 9 AM)"
+            case .last7: return "Last 7 days"
+            case .last14: return "Last 14 days"
+            case .last30: return "Last 30 days"
+            case .last90: return "Last 90 days"
+            }
+        }
+
+        var fileLabel: String {
+            switch self {
+            case .thisWeek: return "this-week"
+            case .last7: return "last-7-days"
+            case .last14: return "last-14-days"
+            case .last30: return "last-30-days"
+            case .last90: return "last-90-days"
+            }
+        }
+
+        var days: Int? {
+            switch self {
+            case .thisWeek: return nil
+            case .last7: return 7
+            case .last14: return 14
+            case .last30: return 30
+            case .last90: return 90
+            }
+        }
+    }
+
+    struct ReportFiles {
+        let raw: URL
+        let summary: URL
+    }
+
+    struct ReportError: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
+    }
+
+    /// On-demand report (the Create Report button). Runs off the main thread; completion runs on the main thread.
+    func makeReport(_ range: ReportRange, completion: @escaping (Result<ReportFiles, Error>) -> Void) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            let result = self.buildOnDemandReport(range)
+            DispatchQueue.main.async { completion(result) }
+        }
+    }
+
+    // MARK: Locations
+
+    private var weeklyURL: URL? { subfolder("weekly") }
+    private var reportsURL: URL? { subfolder("reports") }
+
+    private func iCloudSubfolder(_ name: String) -> URL? {
+        guard let daily = iCloudFolder else { return nil } // .../Documents/Daily Exports
+        let folder = daily.deletingLastPathComponent().appendingPathComponent(name, isDirectory: true)
+        try? fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder
+    }
+
+    // MARK: Week boundaries
+
+    /// The most recent Friday 9:00 AM (local time) at or before `date`.
+    private func fridayNineAM(onOrBefore date: Date) -> Date? {
+        if calendar.component(.weekday, from: date) == 6,
+           let nine = calendar.date(bySettingHour: 9, minute: 0, second: 0, of: date), nine <= date
+        {
+            return nine
+        }
+        var components = DateComponents()
+        components.weekday = 6 // Friday (Sunday = 1)
+        components.hour = 9
+        components.minute = 0
+        components.second = 0
+        return calendar.nextDate(after: date, matching: components, matchingPolicy: .nextTime, direction: .backward)
+    }
+
+    // MARK: Automatic weekly pass (called from runPass)
+
+    private func runWeeklyPass(firstData: Date?) {
+        guard let firstData, let weekly = weeklyURL, var end = fridayNineAM(onOrBefore: Date()) else { return }
+        var done = Set((loadState()["weeklyDone"] as? [String]) ?? [])
+        var written: [String] = []
+        for _ in 0 ..< 13 {
+            guard end > firstData, let start = calendar.date(byAdding: .day, value: -7, to: end) else { break }
+            let name = dayString(end)
+            if !done.contains(name) {
+                let reason = written.isEmpty && end == fridayNineAM(onOrBefore: Date()) ? "scheduled" : "catch-up"
+                if writeReport(
+                    from: start,
+                    to: end,
+                    label: "weekly",
+                    reason: reason,
+                    baseName: "iAPS-weekly-\(name)",
+                    folder: weekly
+                ) != nil {
+                    done.insert(name)
+                    written.append(name)
+                }
+            }
+            end = start
+        }
+        if written.isNotEmpty {
+            var state = loadState()
+            state["weeklyDone"] = done.sorted()
+            saveState(state)
+            info(.service, "DailyExport: wrote weekly report(s) ending \(written.joined(separator: ", "))")
+        }
+        // On the phone weekly files are kept 90 days (iCloud keeps them for good).
+        pruneByDate(folder: weekly, before: calendar.date(byAdding: .day, value: -Self.keepDays, to: Date()) ?? Date())
+        syncFolder(weekly, toICloud: "Weekly Reports", prefix: "iAPS-weekly-", deleteOlderThan: nil)
+    }
+
+    // MARK: On demand
+
+    private func buildOnDemandReport(_ range: ReportRange) -> Result<ReportFiles, Error> {
+        guard let folder = reportsURL else { return .failure(ReportError(message: "Could not open the reports folder.")) }
+        let now = Date()
+        let from: Date
+        if let days = range.days {
+            from = calendar.date(byAdding: .day, value: -days, to: now) ?? now
+        } else {
+            from = fridayNineAM(onOrBefore: now) ?? calendar.date(byAdding: .day, value: -7, to: now) ?? now
+        }
+        archivePumpHistory()
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd-HHmm"
+        let baseName = "iAPS-report-\(range.fileLabel)-\(f.string(from: now))"
+        guard let files = writeReport(
+            from: from,
+            to: now,
+            label: range.fileLabel,
+            reason: "on-demand",
+            baseName: baseName,
+            folder: folder
+        )
+        else { return .failure(ReportError(message: "The report could not be written. See the log for details.")) }
+
+        // Old on-demand reports: 90 days on the phone and in iCloud.
+        let cutoff = calendar.date(byAdding: .day, value: -Self.keepDays, to: now) ?? now
+        pruneByDate(folder: folder, before: cutoff)
+        syncFolder(folder, toICloud: "Reports", prefix: "iAPS-report-", deleteOlderThan: cutoff)
+        return .success(files)
+    }
+
+    // MARK: Writing
+
+    private func writeReport(from: Date, to: Date, label: String, reason: String, baseName: String, folder: URL) -> ReportFiles? {
+        let report = buildReport(from: from, to: to, label: label, reason: reason)
+        let rawURL = folder.appendingPathComponent("\(baseName).json")
+        let summaryURL = folder.appendingPathComponent("\(baseName)-summary.json")
+        for (object, url) in [(report.raw, rawURL), (report.summary, summaryURL)] {
+            // Never let an unexpected value reach JSONSerialization: it would crash the app (and stop the loop).
+            guard JSONSerialization.isValidJSONObject(object),
+                  let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])
+            else {
+                warning(.service, "DailyExport: could not encode report \(baseName)")
+                return nil
+            }
+            do { try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]) }
+            catch {
+                warning(.service, "DailyExport: write failed for \(url.lastPathComponent): \(error)")
+                return nil
+            }
+        }
+        return ReportFiles(raw: rawURL, summary: summaryURL)
+    }
+
+    /// Copies local files that iCloud does not have yet. `deleteOlderThan` = remove iCloud files last changed
+    /// before that date (nil = never delete, used for weekly reports).
+    private func syncFolder(_ local: URL, toICloud name: String, prefix: String, deleteOlderThan cutoff: Date?) {
+        guard let cloud = iCloudSubfolder(name) else { return }
+        let cloudNames = Set(((try? fileManager.contentsOfDirectory(atPath: cloud.path)) ?? []).map { n -> String in
+            n.hasPrefix(".") && n.hasSuffix(".icloud") ? String(n.dropFirst().dropLast(".icloud".count)) : n
+        })
+        for n in (try? fileManager.contentsOfDirectory(atPath: local.path)) ?? []
+            where n.hasPrefix(prefix) && n.hasSuffix(".json") && !cloudNames.contains(n)
+        {
+            if let data = try? Data(contentsOf: local.appendingPathComponent(n)) {
+                coordinatedWrite(data, to: cloud.appendingPathComponent(n))
+            }
+        }
+        if let cutoff { pruneByDate(folder: cloud, before: cutoff, coordinated: true) }
+    }
+
+    private func pruneByDate(folder: URL, before cutoff: Date, coordinated: Bool = false) {
+        for n in (try? fileManager.contentsOfDirectory(atPath: folder.path)) ?? [] {
+            let url = folder.appendingPathComponent(n)
+            guard let modified = (try? fileManager.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date,
+                  modified < cutoff else { continue }
+            if coordinated {
+                var error: NSError?
+                NSFileCoordinator().coordinate(writingItemAt: url, options: .forDeleting, error: &error) { target in
+                    try? fileManager.removeItem(at: target)
+                }
+            } else {
+                try? fileManager.removeItem(at: url)
+            }
+        }
+    }
+
+    // MARK: Building
+
+    private func fetchAll(from: Date, to: Date) -> [String: [[String: Any]]] {
+        let context = CoreDataStack.shared.persistentContainer.newBackgroundContext()
+        var result: [String: [[String: Any]]] = [:]
+        context.performAndWait {
+            result["glucose"] = self.rows("Readings", dateKey: "date", from: from, to: to, in: context, drop: ["id"])
+            result["loopCycles"] = self.rows("Reasons", dateKey: "date", from: from, to: to, in: context)
+            result["loopRuns"] = self.rows("LoopStatRecord", dateKey: "start", from: from, to: to, in: context)
+            result["meals"] = self.rows("Meals", dateKey: "actualDate", from: from, to: to, in: context)
+            result["tdd"] = self.rows("TDD", dateKey: "timestamp", from: from, to: to, in: context)
+            result["insulinDistribution"] = self.rows("InsulinDistribution", dateKey: "date", from: from, to: to, in: context)
+            result["overrides"] = self.rows("Override", dateKey: "date", from: from, to: to, in: context)
+            result["overrideHistory"] = self.rows("OverrideHistory", dateKey: "date", from: from, to: to, in: context)
+            result["tempTargets"] = self.rows("TempTargets", dateKey: "date", from: from, to: to, in: context)
+        }
+        return result
+    }
+
+    /// Pump events in [from, to) from the per-day archive (or iAPS's 24 h file), plus where each day came from.
+    private func pumpEventsInWindow(from: Date, to: Date) -> (events: [Any], sources: [String: String]) {
+        var all: [Any] = []
+        var sources: [String: String] = [:]
+        var day = calendar.startOfDay(for: from)
+        while day < to {
+            guard let next = calendar.date(byAdding: .day, value: 1, to: day) else { break }
+            let name = dayString(day)
+            let result = pumpEvents(dayName: name, from: day, to: next)
+            sources[name] = result.source
+            for case let event as [String: Any] in result.events {
+                if let t = parseTimestamp(event["timestamp"]), t >= from, t < to { all.append(event) }
+            }
+            day = next
+        }
+        return (all, sources)
+    }
+
+    private func currentSettings() -> [String: Any] {
+        var current: [String: Any] = [:]
+        for file in SettingsBackupService.watchedFiles.sorted() {
+            if let url = documentsURL?.appendingPathComponent(file), let object = readJSONObject(url) {
+                current[file] = normalised(object)
+            }
+        }
+        return current
+    }
+
+    private func buildReport(
+        from: Date,
+        to: Date,
+        label: String,
+        reason: String
+    ) -> (raw: [String: Any], summary: [String: Any]) {
+        let data = fetchAll(from: from, to: to)
+        let pump = pumpEventsInWindow(from: from, to: to)
+
+        let history = SettingsBackupService.shared.settingsChanges(from: from, to: to)
+        let changes: [[String: Any]] = history.changes.map { change in
+            var c = change
+            if let at = change["at"] as? Date { c["at"] = iso(at) }
+            c["before"] = normalised(change["before"] ?? NSNull())
+            c["after"] = normalised(change["after"] ?? NSNull())
+            return c
+        }
+        let alerts: [String] = changes.compactMap { c in
+            guard (c["nowFactoryDefault"] as? Bool) == true else { return nil }
+            let what = (c["key"] as? String).map { $0.isEmpty ? "(whole file)" : $0 } ?? ""
+            return "\(c["at"] ?? "") \(c["file"] ?? "") \(what) changed to its factory default (was \(text(c["before"])), now \(text(c["after"])))"
+        }
+        let current = currentSettings()
+
+        let distinctSources = Set(pump.sources.values)
+        let pumpSource = distinctSources
+            .count == 1 ? (distinctSources.first ?? "not-recorded") : "mixed (see pumpHistorySourceByDay)"
+        var completenessSection = completeness(
+            dayStart: from,
+            dayEnd: to,
+            glucose: data["glucose"] ?? [],
+            loopCycles: data["loopCycles"] ?? [],
+            loopRuns: data["loopRuns"] ?? [],
+            pumpSource: pumpSource,
+            previousExport: loadState()["lastExportAt"] as? String
+        )
+        completenessSection["pumpHistorySourceByDay"] = pump.sources
+
+        let summary = computeSummary(from: from, to: to, data: data, pumpEvents: pump.events)
+        let settingsSection: [String: Any] = [
+            "current": current,
+            "changesDuringPeriod": changes,
+            "alerts": alerts,
+            "historyReachesBackTo": history.oldestVersionAt.map { iso($0) as Any } ?? NSNull(),
+            "note": "Changes come from the last 30 saved versions of each settings file; older changes may be missing."
+        ]
+
+        let header: [String: Any] = [
+            "schema": schemaVersion,
+            "kind": label == "weekly" ? "weekly" : "on-demand",
+            "range": label,
+            "periodStart": iso(from),
+            "periodEnd": iso(to),
+            "timeZone": TimeZone.current.identifier,
+            "generatedAt": iso(Date()),
+            "reason": reason,
+            "appVersion": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?",
+            "bundleIdentifier": Bundle.main.bundleIdentifier ?? "?",
+            "notYetAvailable": [
+                "rescue carbs (tap-to-log button not built yet)",
+                "equipment problem notes (tap-to-log button not built yet)",
+                "weekly free-text notes (not built yet)",
+                "heart rate (not built yet)",
+                "sleep (not built yet)"
+            ]
+        ]
+
+        var summaryDoc = header
+        summaryDoc["summary"] = summary
+        summaryDoc["completeness"] = completenessSection
+        summaryDoc["settings"] = settingsSection
+
+        var raw = summaryDoc
+        for (key, rows) in data { raw[key] = rows }
+        raw["pumpEvents"] = normalised(pump.events)
+        return (raw, summaryDoc)
+    }
+
+    // MARK: Summary numbers (match the Friday review)
+
+    private func computeSummary(from: Date, to: Date, data: [String: [[String: Any]]], pumpEvents: [Any]) -> [String: Any] {
+        func num(_ v: Any?) -> Double? { (v as? NSNumber)?.doubleValue }
+        func dec(_ x: Double, _ places: Int) -> NSDecimalNumber {
+            x.isFinite ? NSDecimalNumber(string: String(format: "%.\(places)f", x)) : NSDecimalNumber.zero
+        }
+
+        let glucose: [(Date, Double)] = (data["glucose"] ?? []).compactMap { row in
+            guard let t = parseTimestamp(row["date"]), let g = num(row["glucose"]), g > 0 else { return nil }
+            return (t, g)
+        }.sorted { $0.0 < $1.0 }
+
+        let meals: [(Date, Double)] = (data["meals"] ?? []).compactMap { row in
+            guard let t = parseTimestamp(row["actualDate"]) else { return nil }
+            return (t, num(row["carbs"]) ?? 0)
+        }.sorted { $0.0 < $1.0 }
+
+        let tdd: [(Date, Double)] = (data["tdd"] ?? []).compactMap { row in
+            guard let t = parseTimestamp(row["timestamp"]), let v = num(row["tdd"]) else { return nil }
+            return (t, v)
+        }.sorted { $0.0 < $1.0 }
+
+        let cycles: [(Date, [String: Any])] = (data["loopCycles"] ?? []).compactMap { row in
+            parseTimestamp(row["date"]).map { ($0, row) }
+        }.sorted { $0.0 < $1.0 }
+
+        // Pump events: kind = smb / manual / external / tempBasal / other
+        let pump: [(Date, String, Double, [String: Any])] = pumpEvents.compactMap { item in
+            guard let event = item as? [String: Any], let t = parseTimestamp(event["timestamp"]) else { return nil }
+            let type = event["_type"] as? String ?? event["type"] as? String ?? ""
+            let amount = num(event["amount"]) ?? 0
+            let kind: String
+            switch type {
+            case EventType.bolus.rawValue,
+                 EventType.smb.rawValue:
+                if (event["isExternal"] as? Bool) == true { kind = "external" }
+                else if (event["isSMB"] as? Bool) == true || type == EventType.smb.rawValue { kind = "smb" }
+                else { kind = "manual" }
+            case EventType.isExternal.rawValue: kind = "external"
+            case EventType.tempBasal.rawValue: kind = "tempBasal"
+            default: kind = type
+            }
+            return (t, kind, amount, event)
+        }.sorted { $0.0 < $1.0 }
+
+        func glucoseStats(_ values: [Double]) -> [String: Any] {
+            guard !values.isEmpty else { return ["readings": 0] }
+            let n = Double(values.count)
+            let mean = values.reduce(0, +) / n
+            let sd = (values.map { ($0 - mean) * ($0 - mean) }.reduce(0, +) / n).squareRoot()
+            func pct(_ count: Int) -> NSDecimalNumber { dec(Double(count) / n * 100, 1) }
+            let below54 = values.filter { $0 < 54 }.count
+            let below70 = values.filter { $0 < 70 }.count
+            let inRange = values.filter { $0 >= 70 && $0 <= 180 }.count
+            let above180 = values.filter { $0 > 180 }.count
+            let above250 = values.filter { $0 > 250 }.count
+            return [
+                "readings": values.count,
+                "mean": dec(mean, 1), "sd": dec(sd, 1), "cvPercent": dec(sd / mean * 100, 1),
+                "gmiPercent": dec(3.31 + 0.02392 * mean, 2),
+                "min": Int(values.min() ?? 0), "max": Int(values.max() ?? 0),
+                "percentBelow54": pct(below54), "percentBelow70": pct(below70),
+                "percentInRange70to180": pct(inRange), "percent181to250": pct(above180 - above250),
+                "percentAbove250": pct(above250), "percentAbove180": pct(above180),
+                "hoursBelow70": dec(Double(below70) * 5 / 60, 1), "hoursAbove180": dec(Double(above180) * 5 / 60, 1)
+            ]
+        }
+
+        func units(_ kind: String, _ a: Date, _ b: Date) -> Double {
+            pump.filter { $0.1 == kind && $0.0 >= a && $0.0 < b }.reduce(0) { $0 + $1.2 }
+        }
+
+        // Insulin and carbs, whole period
+        let smb = pump.filter { $0.1 == "smb" }
+        let manual = pump.filter { $0.1 == "manual" }
+        let external = pump.filter { $0.1 == "external" }
+        let insulin: [String: Any] = [
+            "smbCount": smb.count, "smbUnits": dec(smb.reduce(0) { $0 + $1.2 }, 2),
+            "manualBolusCount": manual.count, "manualBolusUnits": dec(manual.reduce(0) { $0 + $1.2 }, 2),
+            "externalInsulinCount": external.count, "externalInsulinUnits": dec(external.reduce(0) { $0 + $1.2 }, 2),
+            "tempBasalCount": pump.filter { $0.1 == "tempBasal" }.count
+        ]
+
+        // Per day: 24 h blocks starting at the period start (a Friday-9-AM week gives 9 AM -> 9 AM days,
+        // so each day includes the following night, like the Friday review).
+        var perDay: [[String: Any]] = []
+        var tddByDay: [Double] = []
+        var blockStart = from
+        while blockStart < to {
+            let blockEnd = min(calendar.date(byAdding: .day, value: 1, to: blockStart) ?? to, to)
+            let values = glucose.filter { $0.0 >= blockStart && $0.0 < blockEnd }.map(\.1)
+            var row = glucoseStats(values)
+            row["start"] = iso(blockStart)
+            row["end"] = iso(blockEnd)
+            row["fullDay"] = blockEnd.timeIntervalSince(blockStart) >= 23 * 3600
+            row["carbs"] = dec(meals.filter { $0.0 >= blockStart && $0.0 < blockEnd }.reduce(0) { $0 + $1.1 }, 0)
+            row["smbUnits"] = dec(units("smb", blockStart, blockEnd), 2)
+            row["manualBolusUnits"] = dec(units("manual", blockStart, blockEnd), 2)
+            row["manualBolusCount"] = manual.filter { $0.0 >= blockStart && $0.0 < blockEnd }.count
+            if let last = tdd.last(where: { $0.0 >= blockStart && $0.0 < blockEnd }) {
+                row["tddAtEnd"] = dec(last.1, 1)
+                if row["fullDay"] as? Bool == true { tddByDay.append(last.1) }
+            }
+            perDay.append(row)
+            blockStart = blockEnd
+        }
+
+        // By hour of day
+        var hourly: [[String: Any]] = []
+        for hour in 0 ..< 24 {
+            let values = glucose.filter { calendar.component(.hour, from: $0.0) == hour }.map(\.1)
+            let n = Double(max(values.count, 1))
+            hourly.append([
+                "hour": hour, "readings": values.count,
+                "percentBelow70": dec(Double(values.filter { $0 < 70 }.count) / n * 100, 1),
+                "percentAbove180": dec(Double(values.filter { $0 > 180 }.count) / n * 100, 1)
+            ])
+        }
+
+        // Runs of readings meeting a condition (a gap over 15 min ends a run)
+        func runs(_ condition: (Double) -> Bool) -> [[(Date, Double)]] {
+            var result: [[(Date, Double)]] = []
+            var current: [(Date, Double)] = []
+            for reading in glucose {
+                if condition(reading.1), current.isEmpty || reading.0.timeIntervalSince(current.last!.0) <= 15 * 60 {
+                    current.append(reading)
+                } else {
+                    if current.isNotEmpty { result.append(current) }
+                    current = condition(reading.1) ? [reading] : []
+                }
+            }
+            if current.isNotEmpty { result.append(current) }
+            return result
+        }
+        func minutes(_ run: [(Date, Double)]) -> Int {
+            guard let a = run.first?.0, let b = run.last?.0 else { return 0 }
+            return Int(b.timeIntervalSince(a) / 60) + 5
+        }
+        func cycle(atOrBefore t: Date) -> [String: Any]? {
+            cycles.last(where: { $0.0 <= t && t.timeIntervalSince($0.0) <= 15 * 60 })?.1
+        }
+
+        let lows: [[String: Any]] = runs { $0 < 70 }.compactMap { run in
+            guard let start = run.first?.0, let end = run.last?.0,
+                  let nadir = run.min(by: { $0.1 < $1.1 }) else { return nil }
+            guard minutes(run) >= 15 || nadir.1 < 60 else { return nil }
+            let before = start.addingTimeInterval(-3 * 3600)
+            let c = cycle(atOrBefore: start)
+            return [
+                "start": iso(start), "end": iso(end), "minutes": minutes(run),
+                "nadir": Int(nadir.1), "nadirAt": iso(nadir.0),
+                "smbUnits3hBefore": dec(units("smb", before, start), 2),
+                "manualBolusUnits3hBefore": dec(units("manual", before, start), 2),
+                "iobAtStart": c?["iob"] ?? NSNull(), "cobAtStart": c?["cob"] ?? NSNull()
+            ]
+        }
+
+        let highs: [[String: Any]] = runs { $0 > 180 }.compactMap { run in
+            guard let start = run.first?.0, let end = run.last?.0,
+                  let peak = run.max(by: { $0.1 < $1.1 }) else { return nil }
+            guard minutes(run) > 120 || peak.1 > 250 else { return nil }
+            return [
+                "start": iso(start), "end": iso(end), "minutes": minutes(run),
+                "max": Int(peak.1), "maxAt": iso(peak.0),
+                "carbs4hBefore": dec(
+                    meals.filter { $0.0 >= start.addingTimeInterval(-4 * 3600) && $0.0 < start }
+                        .reduce(0) { $0 + $1.1 },
+                    0
+                ),
+                "smbUnitsDuring": dec(units("smb", start, end.addingTimeInterval(1)), 2)
+            ]
+        }
+
+        // Manual boluses with timing against the nearest meal (negative = bolus before the meal)
+        let manualList: [[String: Any]] = manual.map { bolus in
+            var row: [String: Any] = ["at": iso(bolus.0), "units": dec(bolus.2, 2)]
+            if let meal = meals.min(by: { abs($0.0.timeIntervalSince(bolus.0)) < abs($1.0.timeIntervalSince(bolus.0)) }),
+               abs(meal.0.timeIntervalSince(bolus.0)) <= 90 * 60
+            {
+                row["minutesFromMeal"] = Int(bolus.0.timeIntervalSince(meal.0) / 60)
+                row["mealCarbs"] = dec(meal.1, 0)
+            }
+            return row
+        }
+
+        let equipmentTypes: Set<String> = [
+            EventType.rewind.rawValue, EventType.prime.rawValue, EventType.nsSiteChange.rawValue,
+            EventType.nsInsulinChange.rawValue, EventType.nsSensorChange.rawValue, EventType.pumpAlarm.rawValue,
+            EventType.pumpSuspend.rawValue, EventType.pumpResume.rawValue
+        ]
+        let equipment: [[String: Any]] = pump.filter { equipmentTypes.contains($0.1) }.map { e in
+            var row: [String: Any] = ["at": iso(e.0), "type": e.1]
+            if let note = e.3["note"] as? String, !note.isEmpty { row["note"] = note }
+            return row
+        }
+
+        return [
+            "glucose": glucoseStats(glucose.map(\.1)),
+            "insulin": insulin,
+            "tddAveragePerFullDay": tddByDay
+                .isEmpty ? NSNull() as Any : dec(tddByDay.reduce(0, +) / Double(tddByDay.count), 1) as Any,
+            "carbs": [
+                "total": dec(meals.reduce(0) { $0 + $1.1 }, 0),
+                "entries": meals.count
+            ] as [String: Any],
+            "perDay": perDay,
+            "byHour": hourly,
+            "lows": lows,
+            "highs": highs,
+            "manualBoluses": manualList,
+            "equipmentEvents": equipment,
+            "overrideCount": (data["overrides"] ?? []).count,
+            "tempTargetCount": (data["tempTargets"] ?? []).count
+        ]
+    }
 }

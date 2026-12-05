@@ -1024,3 +1024,53 @@ extension SettingsBackupService {
         }
     }
 }
+
+// MARK: - Settings change history for reports (fork, weekly-report branch)
+
+extension SettingsBackupService {
+    /// Every settings change saved between `from` and `to`, oldest first, worked out from the signed backup
+    /// versions (the last `maxGenerations` saves of each file). Each entry: at, file, key ("" = whole file),
+    /// before, after, nowFactoryDefault. `oldestVersionAt` = earliest saved version still kept, so a report can
+    /// say how far back the history reaches.
+    func settingsChanges(from: Date, to: Date) -> (changes: [[String: Any]], oldestVersionAt: Date?) {
+        queue.sync { () -> (changes: [[String: Any]], oldestVersionAt: Date?) in
+            guard let key = existingSigningKey() else { return ([], nil) }
+            var changes: [[String: Any]] = []
+            var oldest: Date?
+            for file in Self.watchedFiles.sorted() {
+                guard let folder = generationsDirectory(file) else { continue }
+                let versions: [(Date, Any)] = generationURLs(in: folder).reversed().compactMap { url in
+                    guard let data = try? Data(contentsOf: url),
+                          let envelope = try? JSONDecoder().decode(Envelope.self, from: data),
+                          envelope.file == file, envelope.schema == schemaVersion, isValid(envelope, key: key),
+                          let object = try? JSONSerialization.jsonObject(with: envelope.payload, options: [.fragmentsAllowed])
+                    else { return nil }
+                    return (envelope.savedAt, object)
+                }
+                if let first = versions.first?.0 { oldest = min(oldest ?? first, first) }
+                for (previous, current) in zip(versions, versions.dropFirst()) where current.0 >= from && current.0 < to {
+                    if let before = previous.1 as? [String: Any], let after = current.1 as? [String: Any] {
+                        for field in Set(before.keys).union(after.keys).sorted()
+                            where !Self.looselyEqual(before[field], after[field])
+                        {
+                            changes.append([
+                                "at": current.0, "file": file, "key": field,
+                                "before": before[field] ?? NSNull(), "after": after[field] ?? NSNull(),
+                                "nowFactoryDefault": after[field]
+                                    .map { isFactoryDefault(file: file, key: field, value: $0) } ?? false
+                            ])
+                        }
+                    } else if !Self.looselyEqual(previous.1, current.1) {
+                        changes.append([
+                            "at": current.0, "file": file, "key": "",
+                            "before": previous.1, "after": current.1,
+                            "nowFactoryDefault": isFactoryDefault(file: file, key: nil, value: current.1)
+                        ])
+                    }
+                }
+            }
+            changes.sort { (($0["at"] as? Date) ?? .distantPast) < (($1["at"] as? Date) ?? .distantPast) }
+            return (changes, oldest)
+        }
+    }
+}

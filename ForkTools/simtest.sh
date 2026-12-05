@@ -1,7 +1,7 @@
 #!/bin/bash
 # Fork test helper (weekly-report branch) — iOS SIMULATOR ONLY. Never points at a phone.
 # Usage: ForkTools/simtest.sh show | status | files | backups | icloud | stop | start | reinstall | snapshot | badsnapshot | reset | delete | break
-#        daily | dailytest | dailytoday | dailytestoff | dailyreset   (feature 2: daily export)
+#        daily | dailytest | dailytoday | dailytestoff | dailyreset | weekly   (feature 2: daily export)
 # reset / delete / break close the app first by themselves; start it again with "start" or by tapping its icon.
 set -e
 cd "$(dirname "$0")/.."
@@ -97,6 +97,34 @@ print("  settings files %d, changes since last export %d, alerts %d"%(len(s["cur
 for a in s["alerts"]: print("   ALERT:",a)
 PY2
            ;;
+  weekly)  echo "Weekly reports on the phone:"; ls -1r "$DX/weekly" 2>/dev/null | head -6 || echo "  none yet"
+           echo "On-demand reports on the phone:"; ls -1r "$DX/reports" 2>/dev/null | head -6 || echo "  none yet"
+           DEV="${APP%%/Containers/*}"
+           D=$(ls -d "$DEV/Library/Mobile Documents/"*FreeAPS* 2>/dev/null | grep -v watchkit | head -1)
+           if [ -n "$D" ]; then
+             echo "In iCloud: Weekly Reports $(ls "$D/Documents/Weekly Reports" 2>/dev/null | wc -l | tr -d ' ') file(s), Reports $(ls "$D/Documents/Reports" 2>/dev/null | wc -l | tr -d ' ') file(s)"
+           fi
+           N=$(ls -1t "$DX/reports"/*-summary.json "$DX/weekly"/*-summary.json 2>/dev/null | head -1)
+           [ -n "$N" ] || exit 0
+           R="${N%-summary.json}.json"
+           python3 - "$N" "$R" <<'PY2'
+import json,sys,os
+p,r=sys.argv[1:]; d=json.load(open(p)); s=d["summary"]; g=s["glucose"]; i=s["insulin"]; c=d["completeness"]; st=d["settings"]
+print("\nChecked: %s (%d KB) and full file (%d KB), both valid JSON" % (os.path.basename(p), os.path.getsize(p)//1024, os.path.getsize(r)//1024 if os.path.exists(r) else -1))
+if os.path.exists(r): json.load(open(r))
+print("  %s  %s -> %s  reason=%s" % (d["range"], d["periodStart"][:16], d["periodEnd"][:16], d["reason"]))
+if g.get("readings"):
+    print("  glucose: %s readings, TIR %s%%, <70 %s%%, <54 %s%%, >180 %s%%, >250 %s%%" % (g["readings"],g["percentInRange70to180"],g["percentBelow70"],g["percentBelow54"],g["percentAbove180"],g["percentAbove250"]))
+    print("           mean %s, CV %s%%, GMI %s%%, min %s, max %s" % (g["mean"],g["cvPercent"],g["gmiPercent"],g["min"],g["max"]))
+print("  insulin: SMB %s (%s U), manual %s (%s U), temp basals %s, TDD avg %s" % (i["smbCount"],i["smbUnits"],i["manualBolusCount"],i["manualBolusUnits"],i["tempBasalCount"],s["tddAveragePerFullDay"]))
+print("  carbs %s g in %s entries; lows %d, highs %d, manual boluses listed %d, equipment events %d" % (s["carbs"]["total"],s["carbs"]["entries"],len(s["lows"]),len(s["highs"]),len(s["manualBoluses"]),len(s["equipmentEvents"])))
+print("  per-day rows %d; loop runs %s ok / %s failed; pump history %s" % (len(s["perDay"]),c["loopRunsSucceeded"],c["loopRunsFailed"],c["pumpHistorySource"]))
+print("  settings changes in period %d (history back to %s), alerts %d" % (len(st["changesDuringPeriod"]), str(st["historyReachesBackTo"])[:16], len(st["alerts"])))
+for ch in st["changesDuringPeriod"][-5:]: print("    %s %s %s: %s -> %s" % (ch["at"][5:16], ch["file"], ch["key"] or "(file)", str(ch["before"])[:20], str(ch["after"])[:20]))
+for a in st["alerts"]: print("   ALERT:",a)
+for b in s["manualBoluses"]: print("    manual bolus %s %s U, minutes from meal: %s" % (b["at"][5:16], b["units"], b.get("minutesFromMeal","no meal within 90 min")))
+PY2
+           ;;
   dailytoday) touch "$APP/Documents/daily-export-test-today"
            echo "Test flag set. Within 10 min of the next loop (or right after an app restart), today-so-far is written as iAPS-daily-TEST-today.json (phone only, Debug builds only). Then run: $0 daily";;
   dailytestoff) rm -f "$APP/Documents/daily-export-test-today" "$DX/exports/iAPS-daily-TEST-today.json"
@@ -111,5 +139,5 @@ PY
            echo "Set Auto ISF Max back to factory default 1.2 (simulates the Oct 2 reset). Now: $(val)";;
   delete)  stopapp; mv "$S" "/tmp/freeaps_settings.removed-$(date +%s).json"; echo "Moved the settings file away (simulates a lost file).";;
   break)   stopapp; echo 'this is not json' > "$S"; echo "Overwrote the settings file with junk (simulates a corrupt file).";;
-  *)       echo "Usage: $0 show | status | files | backups | icloud | stop | start | reinstall | snapshot | badsnapshot | reset | delete | break | daily | dailytest | dailytoday | dailytestoff | dailyreset"; exit 1;;
+  *)       echo "Usage: $0 show | status | files | backups | icloud | stop | start | reinstall | snapshot | badsnapshot | reset | delete | break | daily | dailytest | dailytoday | dailytestoff | dailyreset | weekly"; exit 1;;
 esac

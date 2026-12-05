@@ -189,9 +189,9 @@ final class SettingsBackupService {
         let target = folder.appendingPathComponent(String(format: "%013lld.json", millis))
         try? data.write(to: target, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         pruneGenerations(in: folder)
-        // Always async on the backup queue: the first iCloud lookup can block, and undo() calls
-        // writeGeneration from the main thread.
-        queue.async { [weak self] in self?.mirrorToICloud(key: key) }
+        // On the iCloud queue, never the backup queue: screens wait on the backup queue (queue.sync), and a
+        // stuck iCloud must not freeze them (found 2026-12-05 with a new, not-yet-ready iCloud container).
+        ICloudWorker.shared.run("settings-mirror") { [weak self] in self?.mirrorToICloud(key: key) }
     }
 
     // MARK: - iCloud copy (off-phone backup)

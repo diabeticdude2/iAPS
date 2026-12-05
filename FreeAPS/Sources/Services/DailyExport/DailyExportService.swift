@@ -1,6 +1,58 @@
 import CoreData
 import Foundation
 
+/// Fork addition (weekly-report branch): every iCloud Drive file operation runs here.
+///
+/// iCloud can stop answering (no network, iCloud busy or broken, a container not set up yet). A file call into
+/// an iCloud folder then simply never returns. So iCloud work runs on its own queue that nothing else ever waits
+/// for: the loop, the screens, the settings backup and the daily export carry on, and their files are always
+/// saved on the phone first. While a job is still running, only the newest repeat of it is kept and runs
+/// afterwards (no pile-up); one stuck for 10+ minutes is logged.
+final class ICloudWorker {
+    static let shared = ICloudWorker()
+
+    private let queue = DispatchQueue(label: "ICloudWorker.queue", qos: .utility)
+    private let lock = NSLock()
+    private var running: [String: Date] = [:]
+    /// Newest job asked for while the same key was still running; it runs once the current one finishes,
+    /// so a quick run never makes the next save's copy go missing.
+    private var again: [String: () -> Void] = [:]
+
+    private init() {}
+
+    /// Runs `job` on the iCloud queue unless a job with the same `key` has not finished yet.
+    func run(_ key: String, _ job: @escaping () -> Void) {
+        lock.lock()
+        if let since = running[key] {
+            again[key] = job
+            lock.unlock()
+            let minutes = Int(Date().timeIntervalSince(since) / 60)
+            if minutes >= 10 {
+                warning(
+                    .service,
+                    "iCloud: \(key) has been waiting on iCloud for \(minutes) min; files stay on the phone until it answers"
+                )
+            }
+            return
+        }
+        running[key] = Date()
+        lock.unlock()
+        start(key, job)
+    }
+
+    private func start(_ key: String, _ job: @escaping () -> Void) {
+        queue.async { [weak self] in
+            job()
+            guard let self else { return }
+            self.lock.lock()
+            let next = self.again.removeValue(forKey: key)
+            if next != nil { self.running[key] = Date() } else { self.running[key] = nil }
+            self.lock.unlock()
+            if let next { self.start(key, next) }
+        }
+    }
+}
+
 /// Fork addition (weekly-report branch) — feature 2, part 1: daily export to iCloud Drive.
 ///
 /// Writes one JSON file per finished day (local midnight to midnight) straight from the phone's own data,
@@ -182,7 +234,8 @@ final class DailyExportService {
 
         prune(folder: exports, prefix: "iAPS-daily-", before: windowStart)
         if let archive = pumpArchiveURL { prune(folder: archive, prefix: "pump-", before: windowStart) }
-        syncToICloud(windowStart: windowStart)
+        // iCloud copy on the iCloud queue: if iCloud hangs, the export (and the pump archive) keep working.
+        ICloudWorker.shared.run("daily-sync") { [weak self] in self?.syncToICloud(windowStart: windowStart) }
 
         // Feature 2, part 2: automatic weekly report (Friday 9 AM to Friday 9 AM).
         runWeeklyPass(firstData: firstData)
@@ -837,7 +890,9 @@ extension DailyExportService {
         }
         // On the phone weekly files are kept 90 days (iCloud keeps them for good).
         pruneByDate(folder: weekly, before: calendar.date(byAdding: .day, value: -Self.keepDays, to: Date()) ?? Date())
-        syncFolder(weekly, toICloud: "Weekly Reports", prefix: "iAPS-weekly-", deleteOlderThan: nil)
+        ICloudWorker.shared.run("weekly-sync") { [weak self] in
+            self?.syncFolder(weekly, toICloud: "Weekly Reports", prefix: "iAPS-weekly-", deleteOlderThan: nil)
+        }
     }
 
     // MARK: On demand
@@ -869,7 +924,10 @@ extension DailyExportService {
         // Old on-demand reports: 90 days on the phone and in iCloud.
         let cutoff = calendar.date(byAdding: .day, value: -Self.keepDays, to: now) ?? now
         pruneByDate(folder: folder, before: cutoff)
-        syncFolder(folder, toICloud: "Reports", prefix: "iAPS-report-", deleteOlderThan: cutoff)
+        // The report is ready to share right away; the iCloud copy follows when iCloud answers.
+        ICloudWorker.shared.run("reports-sync") { [weak self] in
+            self?.syncFolder(folder, toICloud: "Reports", prefix: "iAPS-report-", deleteOlderThan: cutoff)
+        }
         return .success(files)
     }
 

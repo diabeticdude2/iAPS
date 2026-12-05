@@ -1,17 +1,23 @@
 #!/bin/bash
 # Fork test helper (weekly-report branch) — iOS SIMULATOR ONLY. Never points at a phone.
 # Usage: ForkTools/simtest.sh show | status | files | backups | icloud | stop | start | reinstall | snapshot | badsnapshot | reset | delete | break
-#        daily | dailytest | dailytoday | dailytestoff | dailyreset | weekly   (feature 2: daily export)
+#        daily | dailytest | dailytoday | dailytestoff | dailyreset | weekly | cleanold   (feature 2: daily export)
 # reset / delete / break close the app first by themselves; start it again with "start" or by tapping its icon.
 set -e
 cd "$(dirname "$0")/.."
 # Find the installed iAPS app in the running simulator (whatever team ID it was built with).
-BID=$(xcrun simctl listapps booted 2>/dev/null | grep -oE '"[A-Za-z0-9.-]+\.FreeAPS"' | tr -d '"' | sort -u | head -1)
+# Prefers the TEST app (…FreeAPS.test, used since 2026-12-05); falls back to an older …FreeAPS build.
+APPS=$(xcrun simctl listapps booted 2>/dev/null | grep -oE '"[A-Za-z0-9.-]+\.FreeAPS(\.test)?"' | tr -d '"' | sort -u)
+BID=$(echo "$APPS" | grep '\.test$' | head -1)
+[ -n "$BID" ] || BID=$(echo "$APPS" | grep -v '\.test$' | head -1)
+OLDBID=$(echo "$APPS" | grep -v '\.test$' | head -1)
 [ -n "$BID" ] || { echo "No iAPS app found in a running simulator. Run it from Xcode first."; exit 1; }
 APP=$(xcrun simctl get_app_container booted "$BID" data) || { echo "App not found in a running simulator ($BID). Run it from Xcode first."; exit 1; }
 S="$APP/Documents/freeaps/freeaps_settings.json"
 BK="$APP/Library/Application Support/SettingsBackup"
 DX="$APP/Library/Application Support/DailyExport"
+# Runs a command but gives up after 5 s (the simulator's iCloud folder can hang when iCloud is stuck).
+t5() { perl -e 'alarm 5; exec @ARGV' "$@"; }
 stopapp() { xcrun simctl terminate booted "$BID" >/dev/null 2>&1 || true; sleep 1; }
 val() { python3 -c "import json,sys; print(json.load(open(sys.argv[1])).get('autoisf_max','(missing)'))" "$S" 2>/dev/null || echo "(file missing or unreadable)"; }
 case "$1" in
@@ -32,16 +38,26 @@ for e in ev[-3:]: print("  %s  %-16s fields=%s  resolution=%s" % (e.get('date'),
 PY2
            ;;
   icloud)  DEV="${APP%%/Containers/*}"
-           D=$(ls -d "$DEV/Library/Mobile Documents/"*FreeAPS* 2>/dev/null | grep -v watchkit | head -1)
+           D=$(ls -d "$DEV/Library/Mobile Documents/"*FreeAPS* 2>/dev/null | grep -v watchkit | grep -i "${BID##*.}$" | head -1); [ -n "$D" ] || D=$(ls -d "$DEV/Library/Mobile Documents/"*FreeAPS* 2>/dev/null | grep -v watchkit | head -1)
            if [ -z "$D" ]; then echo "No iCloud folder for iAPS in this simulator yet (iCloud off, not signed in, or no save since)."; exit 0; fi
            echo "iCloud folder: ${D##*/}"
-           ls -l "$D/Documents/Settings Backups" 2>/dev/null | awk 'NR>1{print "  "$6" "$7" "$8"  "$9}' || echo "  (no Settings Backups folder yet)";;
+           if ! t5 ls "$D/Documents" >/dev/null 2>&1; then
+             echo "  iCloud folder is NOT RESPONDING (iCloud stuck or the container is not ready yet). The app keeps its files on the phone."; exit 0
+           fi
+           for F in "Settings Backups" "Daily Exports" "Weekly Reports" "Reports"; do
+             if [ -d "$D/Documents/$F" ]; then
+               echo "  $F: $(t5 ls -A "$D/Documents/$F" | wc -l | tr -d ' ') file(s)"
+               t5 ls -lA "$D/Documents/$F" | awk 'NR>1{print "      "$6" "$7" "$8"  "$9}' | tail -3
+             else
+               echo "  $F: folder not created yet"
+             fi
+           done;;
   reinstall) stopapp; T="/tmp/iaps-reinstall-$(date +%s)"; mkdir -p "$T"
            mv "$S" "$T/" 2>/dev/null || true; mv "$BK" "$T/SettingsBackup" 2>/dev/null || true
            echo "Removed the app settings file AND all on-phone backups (simulates delete + reinstall). Saved to $T";;
   snapshot|badsnapshot)
            DEV="${APP%%/Containers/*}"
-           L=$(ls -d "$DEV/Library/Mobile Documents/"*FreeAPS*/Documents/"Settings Backups"/iAPS-settings-latest.json 2>/dev/null | head -1)
+           L=$(ls -d "$DEV/Library/Mobile Documents/"*FreeAPS*/Documents/"Settings Backups"/iAPS-settings-latest.json 2>/dev/null | grep -i "${BID##*.}/Documents" | head -1)
            [ -n "$L" ] || { echo "No iCloud backup found yet. Save a setting in the app first."; exit 1; }
            OUT="$APP/Documents/import-test-$1.json"
            python3 - "$L" "$OUT" "$1" <<'PY2'
@@ -75,8 +91,8 @@ PY2
            ls -1r "$DX/exports" 2>/dev/null | head -10 || echo "  none yet"
            echo "Pump archive days: $(ls "$DX/pump-archive" 2>/dev/null | wc -l | tr -d ' ')"
            DEV="${APP%%/Containers/*}"
-           D=$(ls -d "$DEV/Library/Mobile Documents/"*FreeAPS* 2>/dev/null | grep -v watchkit | head -1)
-           if [ -n "$D" ]; then echo "In iCloud (Daily Exports): $(ls "$D/Documents/Daily Exports" 2>/dev/null | wc -l | tr -d ' ') file(s)"; else echo "No iCloud folder for iAPS in this simulator."; fi
+           D=$(ls -d "$DEV/Library/Mobile Documents/"*FreeAPS* 2>/dev/null | grep -v watchkit | grep -i "${BID##*.}$" | head -1); [ -n "$D" ] || D=$(ls -d "$DEV/Library/Mobile Documents/"*FreeAPS* 2>/dev/null | grep -v watchkit | head -1)
+           if [ -n "$D" ]; then if t5 ls "$D/Documents" >/dev/null 2>&1; then echo "In iCloud (Daily Exports): $(t5 ls "$D/Documents/Daily Exports" 2>/dev/null | wc -l | tr -d ' ') file(s)"; else echo "In iCloud: NOT RESPONDING (iCloud stuck)"; fi; else echo "No iCloud folder for iAPS in this simulator."; fi
            if [ "$1" = dailytest ]; then N=$(ls -1 "$DX/exports"/iAPS-daily-TEST-today.json 2>/dev/null)
            else N=$(ls -1r "$DX/exports"/iAPS-daily-20*.json 2>/dev/null | head -1)
                 [ -n "$N" ] || N=$(ls -1 "$DX/exports"/iAPS-daily-TEST-today.json 2>/dev/null); fi
@@ -100,9 +116,9 @@ PY2
   weekly)  echo "Weekly reports on the phone:"; ls -1r "$DX/weekly" 2>/dev/null | head -6 || echo "  none yet"
            echo "On-demand reports on the phone:"; ls -1r "$DX/reports" 2>/dev/null | head -6 || echo "  none yet"
            DEV="${APP%%/Containers/*}"
-           D=$(ls -d "$DEV/Library/Mobile Documents/"*FreeAPS* 2>/dev/null | grep -v watchkit | head -1)
+           D=$(ls -d "$DEV/Library/Mobile Documents/"*FreeAPS* 2>/dev/null | grep -v watchkit | grep -i "${BID##*.}$" | head -1); [ -n "$D" ] || D=$(ls -d "$DEV/Library/Mobile Documents/"*FreeAPS* 2>/dev/null | grep -v watchkit | head -1)
            if [ -n "$D" ]; then
-             echo "In iCloud: Weekly Reports $(ls "$D/Documents/Weekly Reports" 2>/dev/null | wc -l | tr -d ' ') file(s), Reports $(ls "$D/Documents/Reports" 2>/dev/null | wc -l | tr -d ' ') file(s)"
+             if t5 ls "$D/Documents" >/dev/null 2>&1; then echo "In iCloud: Weekly Reports $(t5 ls "$D/Documents/Weekly Reports" 2>/dev/null | wc -l | tr -d ' ') file(s), Reports $(t5 ls "$D/Documents/Reports" 2>/dev/null | wc -l | tr -d ' ') file(s)"; else echo "In iCloud: NOT RESPONDING (iCloud stuck)"; fi
            fi
            N=$(ls -1t "$DX/reports"/*-summary.json "$DX/weekly"/*-summary.json 2>/dev/null | head -1)
            [ -n "$N" ] || exit 0
@@ -125,6 +141,18 @@ for a in st["alerts"]: print("   ALERT:",a)
 for b in s["manualBoluses"]: print("    manual bolus %s %s U, minutes from meal: %s" % (b["at"][5:16], b["units"], b.get("minutesFromMeal","no meal within 90 min")))
 PY2
            ;;
+  cleanold) # Removes the fake data the simulator wrote to the REAL app ID's iCloud folder, then deletes that old app
+           # from the SIMULATOR only. Never touches the phone.
+           DEV="${APP%%/Containers/*}"
+           for D in "$DEV/Library/Mobile Documents/"*FreeAPS*; do
+             case "$D" in *test*|*watchkit*) continue;; esac
+             [ -d "$D/Documents" ] || continue
+             for F in "Daily Exports" "Reports" "Weekly Reports" "Settings Backups"; do
+               if [ -d "$D/Documents/$F" ]; then echo "Removing simulator test data: ${D##*/}/Documents/$F ($(ls "$D/Documents/$F" | wc -l | tr -d ' ') files)"; rm -rf "$D/Documents/$F"; fi
+             done
+           done
+           if [ -n "$OLDBID" ]; then xcrun simctl uninstall booted "$OLDBID" && echo "Removed the old app ($OLDBID) from the simulator."; fi
+           echo "Now in the Simulator menu: Features > Trigger iCloud Sync, so iCloud deletes the files too.";;
   dailytoday) touch "$APP/Documents/daily-export-test-today"
            echo "Test flag set. Within 10 min of the next loop (or right after an app restart), today-so-far is written as iAPS-daily-TEST-today.json (phone only, Debug builds only). Then run: $0 daily";;
   dailytestoff) rm -f "$APP/Documents/daily-export-test-today" "$DX/exports/iAPS-daily-TEST-today.json"
@@ -139,5 +167,5 @@ PY
            echo "Set Auto ISF Max back to factory default 1.2 (simulates the Oct 2 reset). Now: $(val)";;
   delete)  stopapp; mv "$S" "/tmp/freeaps_settings.removed-$(date +%s).json"; echo "Moved the settings file away (simulates a lost file).";;
   break)   stopapp; echo 'this is not json' > "$S"; echo "Overwrote the settings file with junk (simulates a corrupt file).";;
-  *)       echo "Usage: $0 show | status | files | backups | icloud | stop | start | reinstall | snapshot | badsnapshot | reset | delete | break | daily | dailytest | dailytoday | dailytestoff | dailyreset | weekly"; exit 1;;
+  *)       echo "Usage: $0 show | status | files | backups | icloud | stop | start | reinstall | snapshot | badsnapshot | reset | delete | break | daily | dailytest | dailytoday | dailytestoff | dailyreset | weekly | cleanold"; exit 1;;
 esac

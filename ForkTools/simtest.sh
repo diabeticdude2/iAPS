@@ -1,7 +1,7 @@
 #!/bin/bash
 # Fork test helper (weekly-report branch) — iOS SIMULATOR ONLY. Never points at a phone.
 # Usage: ForkTools/simtest.sh show | status | files | backups | icloud | stop | start | reinstall | snapshot | badsnapshot | reset | delete | break
-#        daily | dailytoday | dailyreset   (feature 2: daily export)
+#        daily | dailytest | dailytoday | dailytestoff | dailyreset   (feature 2: daily export)
 # reset / delete / break close the app first by themselves; start it again with "start" or by tapping its icon.
 set -e
 cd "$(dirname "$0")/.."
@@ -71,13 +71,15 @@ PY2
              if [ -f "$APP/Documents/$f" ]; then echo "  present  $f"; else echo "  MISSING  $f"; fi
            done
            [ -f "$APP/Documents/settings/settings.json" ] && echo "Pump settings: $(cat "$APP/Documents/settings/settings.json" | tr -d '\n ')";;
-  daily)   echo "Daily export files on the phone (newest first):"
+  daily|dailytest) echo "Daily export files on the phone (newest first):"
            ls -1r "$DX/exports" 2>/dev/null | head -10 || echo "  none yet"
            echo "Pump archive days: $(ls "$DX/pump-archive" 2>/dev/null | wc -l | tr -d ' ')"
            DEV="${APP%%/Containers/*}"
            D=$(ls -d "$DEV/Library/Mobile Documents/"*FreeAPS* 2>/dev/null | grep -v watchkit | head -1)
            if [ -n "$D" ]; then echo "In iCloud (Daily Exports): $(ls "$D/Documents/Daily Exports" 2>/dev/null | wc -l | tr -d ' ') file(s)"; else echo "No iCloud folder for iAPS in this simulator."; fi
-           N=$(ls -1 "$DX/exports"/iAPS-daily-TEST-today.json 2>/dev/null || ls -1r "$DX/exports"/iAPS-daily-20*.json 2>/dev/null | head -1)
+           if [ "$1" = dailytest ]; then N=$(ls -1 "$DX/exports"/iAPS-daily-TEST-today.json 2>/dev/null)
+           else N=$(ls -1r "$DX/exports"/iAPS-daily-20*.json 2>/dev/null | head -1)
+                [ -n "$N" ] || N=$(ls -1 "$DX/exports"/iAPS-daily-TEST-today.json 2>/dev/null); fi
            [ -n "$N" ] || exit 0
            python3 - "$N" <<'PY2'
 import json,sys,os
@@ -87,6 +89,8 @@ print("\nChecked:",os.path.basename(p),"(%d KB, valid JSON)"%(os.path.getsize(p)
 print("  day %s  reason=%s  generated %s"%(d["day"],d["exportReason"],d["generatedAt"]))
 print("  glucose readings %s of %s slots, loop decisions %s, loop runs %s ok / %s failed"%(c["glucoseReadings"],c["expectedFiveMinuteSlots"],c["loopCyclesWithDecision"],c["loopRunsSucceeded"],c["loopRunsFailed"]))
 print("  glucose gaps >15 min: %d, loop gaps >15 min: %d"%(len(c["glucoseGapsOver15Min"]),len(c["loopGapsOver15Min"])))
+for k,lab in (("glucoseGapsOver15Min","glucose"),("loopGapsOver15Min","loop")):
+    for g in c[k]: print("    %s gap %s -> %s (%s min)"%(lab,g["from"][11:16],g["to"][11:16],g["minutes"]))
 print("  pump history: %s, %d events, SMB %s (%s U), manual bolus %s (%s U), temp basals %s"%(c["pumpHistorySource"],len(d["pumpEvents"]),ps["smbCount"],ps["smbUnits"],ps["manualBolusCount"],ps["manualBolusUnits"],ps["tempBasalCount"]))
 print("  meals %d, overrides %d, temp targets %d, TDD entries %d"%(len(d["meals"]),len(d["overrides"]),len(d["tempTargets"]),len(d["tdd"])))
 print("  settings files %d, changes since last export %d, alerts %d"%(len(s["current"]),len(s["changesSincePreviousExport"]),len(s["alerts"])))
@@ -95,6 +99,8 @@ PY2
            ;;
   dailytoday) touch "$APP/Documents/daily-export-test-today"
            echo "Test flag set. Within 10 min of the next loop (or right after an app restart), today-so-far is written as iAPS-daily-TEST-today.json (phone only, Debug builds only). Then run: $0 daily";;
+  dailytestoff) rm -f "$APP/Documents/daily-export-test-today" "$DX/exports/iAPS-daily-TEST-today.json"
+           echo "Test mode off: removed the test flag and the TEST-today file. Real daily files are untouched.";;
   dailyreset) stopapp; rm -rf "$DX"; rm -f "$APP/Documents/daily-export-test-today"
            echo "Removed all daily export files, the pump archive and the test flag. Start the app: every finished day is written again.";;
   stop)    stopapp; echo "App closed.";;
@@ -105,5 +111,5 @@ PY
            echo "Set Auto ISF Max back to factory default 1.2 (simulates the Oct 2 reset). Now: $(val)";;
   delete)  stopapp; mv "$S" "/tmp/freeaps_settings.removed-$(date +%s).json"; echo "Moved the settings file away (simulates a lost file).";;
   break)   stopapp; echo 'this is not json' > "$S"; echo "Overwrote the settings file with junk (simulates a corrupt file).";;
-  *)       echo "Usage: $0 show | status | files | backups | icloud | stop | start | reinstall | snapshot | badsnapshot | reset | delete | break | daily | dailytoday | dailyreset"; exit 1;;
+  *)       echo "Usage: $0 show | status | files | backups | icloud | stop | start | reinstall | snapshot | badsnapshot | reset | delete | break | daily | dailytest | dailytoday | dailytestoff | dailyreset"; exit 1;;
 esac

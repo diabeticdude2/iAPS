@@ -10,6 +10,7 @@ struct CreateReportView: View {
     @State private var errorText: String?
     @State private var shareItems: [URL] = []
     @State private var showShare = false
+    @State private var healthMessage: String?
 
     var body: some View {
         NavigationView {
@@ -55,6 +56,24 @@ struct CreateReportView: View {
                     } footer: {
                         Text("Also saved to iCloud Drive in the Reports folder. On-demand reports are deleted after 90 days.")
                     }
+                }
+
+                Section {
+                    Button("Allow Heart Rate, Workouts & Sleep") {
+                        HealthReader.shared.requestAccess { ok, error in
+                            healthMessage = error ?? (
+                                ok
+                                    ?
+                                    "Done. Apple Health does not tell apps what you allowed; check Health > Sharing > Apps if reports show no data."
+                                    : "Not allowed."
+                            )
+                        }
+                    }
+                    if let healthMessage { Text(healthMessage).font(.caption).foregroundStyle(.secondary) }
+                } header: { Text("Apple Health") } footer: {
+                    Text(
+                        "Read only. Reports include heart rate (per hour), resting heart rate, workouts and sleep (asleep/awake times). Nothing is written to Apple Health."
+                    )
                 }
 
                 if let errorText {

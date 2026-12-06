@@ -254,6 +254,15 @@ final class DailyExportService {
                 .compactMap { dayFromFileName($0, prefix: "iAPS-daily-") }
         )
 
+        // Apple Health is only readable while the phone is unlocked. Wait for an unlocked phone (normally the first time
+        // it is picked up in the morning) so the file includes heart rate and sleep; after 12 h, write it anyway.
+        let unlocked = HealthReader.protectedDataAvailable()
+        if !unlocked, Date().timeIntervalSince(today) < 12 * 3600 {
+            info(.service, "DailyExport: phone locked — waiting to write so Apple Health can be included")
+            ICloudWorker.shared.run("daily-sync") { [weak self] in self?.syncToICloud(windowStart: windowStart) }
+            return
+        }
+
         // First day with any loop data, so the first run does not write empty files for days before iAPS ran.
         let firstData = earliestDataDate()
         let firstDataDay = firstData.map { calendar.startOfDay(for: $0) } ?? today
@@ -396,6 +405,7 @@ final class DailyExportService {
             "siteLog": SiteLogStore.shared.exportRows(from: dayStart, to: dayEnd),
             "mealPhotos": MealPhotoStore.shared.exportRows(from: dayStart, to: dayEnd),
             "autotune": autotuneSection(from: dayStart, to: dayEnd),
+            "health": HealthReader.shared.section(from: dayStart, to: dayEnd),
             "settings": settings
         ]
         document["completeness"] = completeness(
@@ -627,7 +637,8 @@ final class DailyExportService {
                                 "before": b ?? NSNull(), "after": a ?? NSNull(),
                                 "nowFactoryDefault": isDefault
                             ])
-                            if isDefault {
+                            // A key that did not exist before (added by an app update) is not a reset.
+                            if isDefault, let b, !(b is NSNull) {
                                 alerts.append("\(file) \(key) changed to its factory default (was \(text(b)), now \(text(a)))")
                             }
                         }
@@ -1105,6 +1116,8 @@ extension DailyExportService {
         }
         let alerts: [String] = changes.compactMap { c in
             guard (c["nowFactoryDefault"] as? Bool) == true else { return nil }
+            // A key that did not exist before (added by an app update) is not a reset.
+            if c["before"] == nil || c["before"] is NSNull { return nil }
             let what = (c["key"] as? String).map { $0.isEmpty ? "(whole file)" : $0 } ?? ""
             return "\(c["at"] ?? "") \(c["file"] ?? "") \(what) changed to its factory default (was \(text(c["before"])), now \(text(c["after"])))"
         }
@@ -1144,21 +1157,17 @@ extension DailyExportService {
             "reason": reason,
             "appVersion": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?",
             "bundleIdentifier": Bundle.main.bundleIdentifier ?? "?",
-            "notYetAvailable": [
-                "rescue carbs (tap-to-log button not built yet)",
-                "equipment problem notes (tap-to-log button not built yet)",
-                "weekly free-text notes (not built yet)",
-                "heart rate (not built yet)",
-                "sleep (not built yet)"
-            ]
+            "notYetAvailable": [String]()
         ]
 
         var summaryDoc = header
         summaryDoc["summary"] = summary
         summaryDoc["siteLog"] = SiteLogStore.shared.exportRows(from: from, to: to)
         summaryDoc["podAndSensorLifetimes"] = SiteLogStore.shared.lifetimes(from: from, to: to)
+        summaryDoc["eventSummary"] = SiteLogStore.shared.eventSummary(from: from, to: to)
         summaryDoc["mealPhotos"] = MealPhotoStore.shared.exportRows(from: from, to: to)
         summaryDoc["autotune"] = autotuneSection(from: from, to: to)
+        summaryDoc["health"] = HealthReader.shared.section(from: from, to: to)
         summaryDoc["completeness"] = completenessSection
         summaryDoc["settings"] = settingsSection
 

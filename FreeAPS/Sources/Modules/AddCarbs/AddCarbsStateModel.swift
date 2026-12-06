@@ -115,7 +115,17 @@ extension AddCarbs {
         }
 
         func add(_ continue_: Bool, fetch: Bool, carbsToStore: [CarbsEntry]) {
-            if hypoTreatment { hypo() }
+            if hypoTreatment {
+                hypo()
+                // Fork (weekly-report): mark carbs entered with Hypo Treatment as rescue carbs for the reports.
+                let grams = carbsToStore.map(\.carbs).reduce(0, +)
+                SiteLogStore.shared.add(SiteLogEntry(
+                    id: UUID(), kind: .rescue, event: "Hypo Treatment", site: nil,
+                    notes: "Entered in iAPS with the Hypo Treatment button (📉 override, SMBs paused)",
+                    at: carbsToStore.first?.actualDate ?? Date(), loggedAt: Date(),
+                    grams: NSDecimalNumber(decimal: grams).doubleValue
+                ))
+            }
             let carbs = carbsToStore.map(\.carbs).reduce(0, +)
             let fat = carbsToStore.compactMap(\.fat).reduce(0, +)
             let protein = carbsToStore.compactMap(\.protein).reduce(0, +)

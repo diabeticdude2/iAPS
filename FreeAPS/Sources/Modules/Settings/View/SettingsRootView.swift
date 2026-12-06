@@ -109,7 +109,7 @@ extension Settings {
                         // Fork (weekly-report): on-demand report (this week, 7/14/30/90 days) to share or save.
                         Button("Create Report") { showCreateReport = true }
                         // Fork (weekly-report): log pod and Dexcom sensor changes with body site (saved on the phone).
-                        Button("Site Log") { showSiteLog = true }
+                        Button("Site & Event Log") { showSiteLog = true }
                     } header: { Text("Configuration") }
 
                     Section {

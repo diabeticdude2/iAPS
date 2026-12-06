@@ -8,7 +8,8 @@ import SwiftUI
 /// long each pod and sensor lasted. Plain JSON file, no Core Data change, so no database migration risk.
 /// Nothing here changes dosing.
 struct SiteLogEntry: Codable, Identifiable, Equatable {
-    enum Kind: String, Codable { case pod, sensor }
+    /// pod / sensor = site changes; problem = equipment problem; rescue = rescue carbs; note = free-text note.
+    enum Kind: String, Codable { case pod, sensor, problem, rescue, note }
 
     let id: UUID
     let kind: Kind
@@ -20,12 +21,19 @@ struct SiteLogEntry: Codable, Identifiable, Equatable {
     let at: Date
     /// When it was entered.
     let loggedAt: Date
+    /// Rescue carbs only: grams eaten.
+    var grams: Double? = nil
 }
 
 final class SiteLogStore {
     static let shared = SiteLogStore()
 
     static let bodySites = ["Abdomen", "Left Arm", "Right Arm", "Lower Back", "Upper Buttock"]
+
+    static let problemTypes = [
+        "Occlusion", "Pod Failure / Alarm", "Pod Pulled Early", "Sensor Failure / Signal Loss",
+        "Sensor Pulled Early", "Site Problem (pain, bleeding, kink)", "Other"
+    ]
 
     private let queue = DispatchQueue(label: "SiteLogStore.queue")
     private let fileManager = FileManager.default
@@ -89,8 +97,32 @@ final class SiteLogStore {
             var row: [String: Any] = ["at": iso(e.at), "kind": e.kind.rawValue, "event": e.event, "loggedAt": iso(e.loggedAt)]
             if let site = e.site { row["site"] = site }
             if let notes = e.notes, !notes.isEmpty { row["notes"] = notes }
+            if let grams = e.grams { row["grams"] = NSDecimalNumber(string: String(format: "%.0f", grams)) }
             return row
         }
+    }
+
+    /// Totals for the report summary: rescue carbs (both kinds), equipment problems by type, notes.
+    func eventSummary(from: Date, to: Date) -> [String: Any] {
+        let list = all().filter { $0.at >= from && $0.at < to }
+        let rescue = list.filter { $0.kind == .rescue }
+        var problems: [String: Int] = [:]
+        for p in list where p.kind == .problem { problems[p.event, default: 0] += 1 }
+        func grams(_ entries: [SiteLogEntry]) -> NSDecimalNumber {
+            NSDecimalNumber(string: String(format: "%.0f", entries.reduce(0) { $0 + ($1.grams ?? 0) }))
+        }
+        let viaHypo = rescue.filter { $0.event == "Hypo Treatment" }
+        let logOnly = rescue.filter { $0.event != "Hypo Treatment" }
+        return [
+            "rescueCarbsCount": rescue.count,
+            "rescueCarbsGrams": grams(rescue),
+            "rescueViaHypoTreatmentCount": viaHypo.count,
+            "rescueViaHypoTreatmentGrams": grams(viaHypo),
+            "rescueLogOnlyCount": logOnly.count,
+            "rescueLogOnlyGrams": grams(logOnly),
+            "equipmentProblems": problems,
+            "noteCount": list.filter { $0.kind == .note }.count
+        ]
     }
 
     /// Each pod and each sensor that STARTED in [from, to): where, when, and how long it lasted (hours until the next
@@ -145,6 +177,13 @@ struct SiteLogView: View {
     @State private var sensorSite: String?
     @State private var sensorNotes = ""
     @State private var sensorTime = Date()
+    @State private var problemType = SiteLogStore.problemTypes[0]
+    @State private var problemNotes = ""
+    @State private var problemTime = Date()
+    @State private var rescueGrams: Double = 15
+    @State private var rescueNotes = ""
+    @State private var rescueTime = Date()
+    @State private var noteText = ""
     @State private var entries: [SiteLogEntry] = []
     @State private var message: String?
     @State private var pendingDelete: SiteLogEntry?
@@ -181,12 +220,66 @@ struct SiteLogView: View {
                 }
 
                 Section {
+                    Picker("Problem", selection: $problemType) {
+                        ForEach(SiteLogStore.problemTypes, id: \.self) { Text($0).tag($0) }
+                    }
+                    TextField("Notes (e.g. pod #, what happened)", text: $problemNotes)
+                    DatePicker("When", selection: $problemTime, in: ...Date())
+                    Button("Log Problem") {
+                        log(kind: .problem, event: problemType, site: nil, notes: problemNotes, at: problemTime)
+                    }
+                } header: { Text("Equipment Problem") }
+
+                Section {
+                    HStack(spacing: 8) {
+                        ForEach([4.0, 8.0, 15.0, 20.0], id: \.self) { g in
+                            let selected = rescueGrams == g
+                            Text("\(Int(g)) g")
+                                .font(.subheadline)
+                                .padding(.vertical, 8)
+                                .frame(maxWidth: .infinity)
+                                .background(selected ? Color.orange.opacity(0.25) : Color.primary.opacity(0.06))
+                                .clipShape(Capsule())
+                                .overlay(Capsule().stroke(selected ? Color.orange : .clear, lineWidth: 1))
+                                .contentShape(Capsule())
+                                .onTapGesture { rescueGrams = g }
+                        }
+                    }
+                    Stepper("\(Int(rescueGrams)) g", value: $rescueGrams, in: 1 ... 100, step: 1)
+                    TextField("What (e.g. juice, glucose tabs)", text: $rescueNotes)
+                    DatePicker("When", selection: $rescueTime, in: ...Date())
+                    Button("Log Rescue Carbs (log only)") {
+                        log(
+                            kind: .rescue, event: "Rescue Carbs (log only)", site: nil, notes: rescueNotes,
+                            at: rescueTime, grams: rescueGrams
+                        )
+                    }
+                } header: { Text("Rescue Carbs") } footer: {
+                    Text(
+                        "Log only: these carbs are NOT given to the loop. To enter rescue carbs into iAPS with SMBs paused, use Add Carbs > Hypo Treatment instead; those are marked as rescue carbs automatically."
+                    )
+                }
+
+                Section {
+                    TextField("Anything worth knowing for the review", text: $noteText, axis: .vertical)
+                        .lineLimit(2 ... 6)
+                    Button("Save Note") {
+                        log(kind: .note, event: "Note", site: nil, notes: noteText, at: Date())
+                    }
+                    .disabled(noteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                } header: { Text("Note") } footer: {
+                    Text("Free-text notes for the weekly review: illness, travel, exercise, stress, anything unusual.")
+                }
+
+                Section {
                     if entries.isEmpty {
                         Text("Nothing logged yet.").foregroundStyle(.secondary)
                     }
                     ForEach(entries.suffix(20).reversed()) { entry in
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("\(entry.event)\(entry.site.map { " · \($0)" } ?? "")")
+                            Text(
+                                "\(entry.event)\(entry.site.map { " · \($0)" } ?? "")\(entry.grams.map { " · \(Int($0)) g" } ?? "")"
+                            )
                             Text(
                                 entry.at.formatted(date: .abbreviated, time: .shortened)
                                     + (entry.notes.map { $0.isEmpty ? "" : " · \($0)" } ?? "")
@@ -201,7 +294,7 @@ struct SiteLogView: View {
                     Text("Saved on this phone and included in every daily export and report. Swipe left to delete a mistake.")
                 }
             }
-            .navigationTitle("Site Log")
+            .navigationTitle("Site & Event Log")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
@@ -223,23 +316,33 @@ struct SiteLogView: View {
         }
     }
 
-    private func log(kind: SiteLogEntry.Kind, event: String, site: String?, notes: String, at: Date) {
+    private func log(kind: SiteLogEntry.Kind, event: String, site: String?, notes: String, at: Date, grams: Double? = nil) {
         let trimmed = notes.trimmingCharacters(in: .whitespacesAndNewlines)
         let entry = SiteLogEntry(
             id: UUID(), kind: kind, event: event, site: site,
-            notes: trimmed.isEmpty ? nil : trimmed, at: min(at, Date()), loggedAt: Date()
+            notes: trimmed.isEmpty ? nil : trimmed, at: min(at, Date()), loggedAt: Date(), grams: grams
         )
         SiteLogStore.shared.add(entry)
         entries = SiteLogStore.shared.all()
-        message = "Logged: \(event)\(site.map { " · \($0)" } ?? "")"
-        if kind == .pod {
+        message = "Logged: \(event)\(site.map { " · \($0)" } ?? "")\(grams.map { " · \(Int($0)) g" } ?? "")"
+        switch kind {
+        case .pod:
             podSite = nil
             podNotes = ""
             podTime = Date()
-        } else {
+        case .sensor:
             sensorSite = nil
             sensorNotes = ""
             sensorTime = Date()
+        case .problem:
+            problemNotes = ""
+            problemTime = Date()
+        case .rescue:
+            rescueNotes = ""
+            rescueTime = Date()
+            rescueGrams = 15
+        case .note:
+            noteText = ""
         }
     }
 }

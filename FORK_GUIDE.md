@@ -10,7 +10,7 @@ All fork screens are under **Settings → Configuration**:
 |---|---|
 | Import Settings from File | Restore settings from a backup file, with a review of every change |
 | Create Report | Report for this week so far, or the last 7 / 14 / 30 / 90 days, to share or save |
-| Site Log | Log pod changes and Dexcom sensor change / start / stop, with body site and notes |
+| Site & Event Log | Pod and Dexcom sensor changes with body site; equipment problems; rescue carbs (log only); notes for the review |
 
 ## Automatic files (nothing to do)
 
@@ -49,12 +49,16 @@ dose from autotune's values until you turn it off again.
 **Do not tap "Save as your Normal Basal Rates"** on the Autotune screen unless you really want autotune's basal
 rates to replace your basal profile. That button changes dosing.
 
-## Site Log
+## Site & Event Log
 
 - Pick the body site, add a note if you want, set **When** back if you are logging after the fact, then tap the button.
 - Pod: **Log Pod Change**. Sensor: **Change** (new sensor on), **Start** (warm-up started), **Stop** (ended or pulled).
 - Swipe left on an entry under Recent to delete a mistake.
 - Reports show how long each pod and sensor lasted.
+- **Equipment Problem**: pick the type (occlusion, pod failure, pulled early, sensor failure, site problem…), add notes, Log Problem.
+- **Rescue Carbs (log only)**: pick 4 / 8 / 15 / 20 g (or adjust), what you took, Log. These carbs are **not** given to the loop.
+  To give rescue carbs to the loop with SMBs paused, use **Add Carbs → Hypo Treatment** instead — those are marked as rescue carbs automatically.
+- **Note**: free text for the weekly review (illness, travel, exercise, stress…).
 
 ## Meal photos
 
@@ -72,9 +76,14 @@ The app's model lists are built in, so a new AI model used to need a rebuild. In
 - Only letters, numbers and `. - _ : /` are accepted; anything else is ignored (shown in red) and the list model is used.
 - A wrong ID shows the provider's error (for example "model not found") when you analyse food; fix the box.
 
-## Not built yet (reports say so)
+## Apple Health: heart rate, workouts, sleep
 
-Rescue carbs button, equipment problem button, weekly notes, heart rate, sleep.
+- Turn it on once: **Settings → Create Report → Allow Heart Rate, Workouts & Sleep**. Read only; nothing is written to Health.
+- Reports and daily files include heart rate per hour (avg/min/max), resting heart rate per day, workouts, and sleep
+  (asleep/awake times, no stages).
+- Apple Health can only be read while the phone is unlocked, so the daily file is written the first time the phone
+  is unlocked after midnight (at the latest 12 hours after midnight, then without Health data).
+- Apple never tells an app what you allowed. If reports show no heart rate, check Health → Sharing → Apps → iAPS.
 
 ## Safety rules for this fork
 

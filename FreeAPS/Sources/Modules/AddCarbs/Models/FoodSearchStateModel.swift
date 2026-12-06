@@ -43,6 +43,9 @@ import SwiftUI
     private var cancellables = Set<AnyCancellable>()
 
     init() {
+        // Fork (weekly-report): a new Add Carbs session — drop meal photos held from an earlier, unsaved session.
+        MealPhotoStore.shared.beginSession()
+
         searchResultsState.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()
         }
@@ -82,6 +85,9 @@ import SwiftUI
     }
 
     func handleImageCaptured(image: UIImage, fromCamera: Bool) {
+        // Fork (weekly-report): hold the photo so it is linked to the meal when that meal is saved.
+        MealPhotoStore.shared.addPending(image)
+
         if fromCamera, UserDefaults.standard.aiSavePhotosToLibrary {
             saveImageToLibrary(image)
         }

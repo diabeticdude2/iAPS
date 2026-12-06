@@ -188,10 +188,54 @@ final class DailyExportService {
         }
     }
 
-    /// Called after every FileStorage.save. Only the pump history file matters here.
+    /// Called after every FileStorage.save. The pump history and autotune files are archived; others ignored.
     func fileSaved(_ name: String) {
-        guard name == OpenAPS.Monitor.pumpHistory else { return }
-        queue.async { [weak self] in self?.archivePumpHistory() }
+        if name == OpenAPS.Monitor.pumpHistory {
+            queue.async { [weak self] in self?.archivePumpHistory() }
+        } else if name == OpenAPS.Settings.autotune {
+            queue.async { [weak self] in self?.archiveAutotune() }
+        }
+    }
+
+    // MARK: - Autotune history
+
+    /// iAPS keeps only the latest autotune result (settings/autotune.json, overwritten by each daily run).
+    /// Keep every result with its time so reports can show how autotune's basal / ISF / CR moved over weeks.
+    /// Read-only: the loop's own use of autotune is untouched.
+    private var autotuneHistoryURL: URL? { rootURL?.appendingPathComponent("autotune-history.json") }
+
+    private func archiveAutotune() {
+        guard let url = documentsURL?.appendingPathComponent(OpenAPS.Settings.autotune),
+              let result = readJSONObject(url) as? [String: Any], result.isNotEmpty,
+              let historyURL = autotuneHistoryURL else { return }
+        var history = (readJSONObject(historyURL) as? [[String: Any]]) ?? []
+        if let last = history.last?["result"], SettingsBackupService.looselyEqual(last, result) { return }
+        // The file's own time is when autotune ran (also right for a result that was there before this build).
+        let ranAt = (try? fileManager.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date ?? Date()
+        history.append(["ranAt": iso(ranAt), "result": normalised(result)])
+        // Keep about a year on the phone (a few KB per run); weekly reports keep it for good.
+        let cutoff = iso(calendar.date(byAdding: .day, value: -400, to: Date()) ?? Date())
+        history.removeAll { ($0["ranAt"] as? String ?? "") < cutoff }
+        guard JSONSerialization.isValidJSONObject(history),
+              let data = try? JSONSerialization.data(withJSONObject: history, options: [.sortedKeys, .withoutEscapingSlashes])
+        else { return }
+        try? data.write(to: historyURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        info(.service, "DailyExport: archived autotune result from \(iso(ranAt))")
+    }
+
+    /// Autotune runs in [from, to) plus the result in use now.
+    private func autotuneSection(from: Date, to: Date) -> [String: Any] {
+        let history = (autotuneHistoryURL.flatMap { readJSONObject($0) } as? [[String: Any]]) ?? []
+        let runs = history.filter { run in
+            guard let at = parseTimestamp(run["ranAt"]) else { return false }
+            return at >= from && at < to
+        }
+        let current = documentsURL.flatMap { readJSONObject($0.appendingPathComponent(OpenAPS.Settings.autotune)) }
+        return [
+            "runsInPeriod": runs,
+            "current": current.map { normalised($0) } ?? NSNull(),
+            "note": "History starts when this build was first installed; iAPS itself keeps only the latest result."
+        ]
     }
 
     // MARK: - Pass
@@ -201,8 +245,9 @@ final class DailyExportService {
         let today = calendar.startOfDay(for: Date())
         guard let windowStart = calendar.date(byAdding: .day, value: -Self.keepDays, to: today) else { return }
 
-        // Make sure the pump archive has the newest data before building files.
+        // Make sure the pump archive and autotune history have the newest data before building files.
         archivePumpHistory()
+        archiveAutotune()
 
         let existing = Set(
             ((try? fileManager.contentsOfDirectory(atPath: exports.path)) ?? [])
@@ -236,6 +281,10 @@ final class DailyExportService {
         if let archive = pumpArchiveURL { prune(folder: archive, prefix: "pump-", before: windowStart) }
         // iCloud copy on the iCloud queue: if iCloud hangs, the export (and the pump archive) keep working.
         ICloudWorker.shared.run("daily-sync") { [weak self] in self?.syncToICloud(windowStart: windowStart) }
+
+        // Meal photos: 90 days on the phone and in iCloud, like the daily files.
+        MealPhotoStore.shared.prune(before: windowStart)
+        ICloudWorker.shared.run("photos-sync") { MealPhotoStore.shared.syncToICloud() }
 
         // Feature 2, part 2: automatic weekly report (Friday 9 AM to Friday 9 AM).
         runWeeklyPass(firstData: firstData)
@@ -345,6 +394,8 @@ final class DailyExportService {
             "overrideHistory": overrideHistory,
             "tempTargets": tempTargets,
             "siteLog": SiteLogStore.shared.exportRows(from: dayStart, to: dayEnd),
+            "mealPhotos": MealPhotoStore.shared.exportRows(from: dayStart, to: dayEnd),
+            "autotune": autotuneSection(from: dayStart, to: dayEnd),
             "settings": settings
         ]
         document["completeness"] = completeness(
@@ -1106,6 +1157,8 @@ extension DailyExportService {
         summaryDoc["summary"] = summary
         summaryDoc["siteLog"] = SiteLogStore.shared.exportRows(from: from, to: to)
         summaryDoc["podAndSensorLifetimes"] = SiteLogStore.shared.lifetimes(from: from, to: to)
+        summaryDoc["mealPhotos"] = MealPhotoStore.shared.exportRows(from: from, to: to)
+        summaryDoc["autotune"] = autotuneSection(from: from, to: to)
         summaryDoc["completeness"] = completenessSection
         summaryDoc["settings"] = settingsSection
 

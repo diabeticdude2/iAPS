@@ -250,6 +250,8 @@ extension AddCarbs {
             }
 
             CoreDataStorage().saveMeal(stored, now: now, savedToFile: savedToFile)
+            // Fork (weekly-report): link any meal photo from this Add Carbs session to the saved meal.
+            MealPhotoStore.shared.attachPending(to: stored)
         }
 
         private func hypo() {

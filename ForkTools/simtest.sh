@@ -90,6 +90,7 @@ PY2
   daily|dailytest) echo "Daily export files on the phone (newest first):"
            ls -1r "$DX/exports" 2>/dev/null | head -10 || echo "  none yet"
            echo "Pump archive days: $(ls "$DX/pump-archive" 2>/dev/null | wc -l | tr -d ' ')"
+           echo "Meal photos on the phone: $(ls "$APP/Library/Application Support/MealPhotos"/*.jpg 2>/dev/null | wc -l | tr -d ' ') ($(du -sh "$APP/Library/Application Support/MealPhotos" 2>/dev/null | cut -f1))"
            DEV="${APP%%/Containers/*}"
            D=$(ls -d "$DEV/Library/Mobile Documents/"*FreeAPS* 2>/dev/null | grep -v watchkit | grep -i "${BID##*.}$" | head -1); [ -n "$D" ] || D=$(ls -d "$DEV/Library/Mobile Documents/"*FreeAPS* 2>/dev/null | grep -v watchkit | head -1)
            if [ -n "$D" ]; then if t5 ls "$D/Documents" >/dev/null 2>&1; then echo "In iCloud (Daily Exports): $(t5 ls "$D/Documents/Daily Exports" 2>/dev/null | wc -l | tr -d ' ') file(s)"; else echo "In iCloud: NOT RESPONDING (iCloud stuck)"; fi; else echo "No iCloud folder for iAPS in this simulator."; fi
@@ -141,6 +142,10 @@ for a in st["alerts"]: print("   ALERT:",a)
 for b in s["manualBoluses"]: print("    manual bolus %s %s U, minutes from meal: %s" % (b["at"][5:16], b["units"], b.get("minutesFromMeal","no meal within 90 min")))
 print("  site log entries %d" % len(d.get("siteLog",[])))
 for e in d.get("siteLog",[]): print("    %s %s %s %s" % (e["at"][5:16], e["event"], e.get("site",""), e.get("notes","")))
+at=d.get("autotune",{}); cur=at.get("current")
+print("  autotune: %d run(s) in period, current result: %s" % (len(at.get("runsInPeriod",[])), ("sens %s, carb ratio %s" % (cur.get("sens"), cur.get("carb_ratio"))) if isinstance(cur,dict) else "none"))
+print("  meal photos: %d meal(s)" % len(d.get("mealPhotos",[])))
+for m in d.get("mealPhotos",[]): print("    %s %s g carbs %s: %s" % (m["at"][5:16], m["carbs"], m.get("name",""), ", ".join(m["files"])))
 for l in d.get("podAndSensorLifetimes",[]): print("    %s on %s at %s: %s" % (l["kind"], l["start"][5:16], l.get("site","?"), ("%s h" % l["hours"]) if "hours" in l else ("still on, %s h so far" % l["hoursSoFar"])))
 PY2
            ;;

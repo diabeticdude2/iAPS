@@ -122,6 +122,11 @@ extension AutotuneConfig {
                 Button("Run now") {
                     state.run()
                 }
+            } footer: {
+                // Fork (weekly-report): how to use autotune for reports without changing dosing.
+                Text(
+                    "For reports: tap Run now and leave Use Autotune OFF. The result is saved and included in the next daily file and report, but the loop does not use it for dosing while Use Autotune is off. Do not tap \"Save as your Normal Basal Rates\" unless you mean to replace your basal profile."
+                )
             }
         }
 

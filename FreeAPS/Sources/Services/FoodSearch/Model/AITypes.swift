@@ -1138,3 +1138,42 @@ enum NutritionAuthority: String {
         }
     }
 }
+
+// MARK: - Custom model ID (fork, weekly-report branch)
+
+/// Lets the user type a model ID that is newer than the app's built-in list, so a new AI model does not need a
+/// rebuild. Empty = use the model picked in the list. The picked model still decides speed, timeouts, image size
+/// and reasoning options; only the model name sent to the provider changes.
+/// Only letters, digits and . - _ : / are accepted (max 100), because Gemini puts the ID into the request URL;
+/// anything else is ignored and the picked model is used.
+enum AICustomModel {
+    static let claudeKey = "fork.aiCustomModel.claude"
+    static let openAIKey = "fork.aiCustomModel.openAI"
+    static let geminiKey = "fork.aiCustomModel.gemini"
+
+    static func key(for provider: AIProvider) -> String {
+        switch provider {
+        case .claude: return claudeKey
+        case .openAI: return openAIKey
+        case .gemini: return geminiKey
+        }
+    }
+
+    /// The custom ID for this provider if one is set and valid, otherwise nil.
+    static func customID(for provider: AIProvider) -> String? {
+        let raw = (UserDefaults.standard.string(forKey: key(for: provider)) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return isValid(raw) ? raw : nil
+    }
+
+    static func isValid(_ id: String) -> Bool {
+        guard !id.isEmpty, id.count <= 100 else { return false }
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: ".-_:/"))
+        return id.unicodeScalars.allSatisfy { allowed.contains($0) && $0.isASCII }
+    }
+
+    /// The model name actually sent to the provider.
+    static func id(for model: AIModelBase) -> String {
+        customID(for: model.provider) ?? model.rawValue
+    }
+}

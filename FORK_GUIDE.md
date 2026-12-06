@@ -62,6 +62,16 @@ rates to replace your basal profile. That button changes dosing.
 - Save the meal as usual. The photo is linked to that meal (up to 4 photos per meal).
 - A photo is only linked to a meal saved in the same Add Carbs screen, within 60 minutes. Closing Add Carbs without saving drops it.
 
+## AI food analysis: use a newer model without a rebuild
+
+The app's model lists are built in, so a new AI model used to need a rebuild. In Add Carbs → food search settings
+(gear) → **Custom Model ID (advanced)**, type the provider's exact model ID (for example `claude-fable-5-2`).
+
+- Empty box = the model picked in the list is used.
+- The model picked in the list still sets speed and timeouts, so pick the closest one.
+- Only letters, numbers and `. - _ : /` are accepted; anything else is ignored (shown in red) and the list model is used.
+- A wrong ID shows the provider's error (for example "model not found") when you analyse food; fix the box.
+
 ## Not built yet (reports say so)
 
 Rescue carbs button, equipment problem button, weekly notes, heart rate, sleep.

@@ -49,7 +49,7 @@ struct ClaudeProtocol: AIProviderProtocol {
             : ClaudeOutputConfig(effort: model.effort, format: outputFormat)
 
         let body = ClaudeMessagesRequest(
-            model: model,
+            model: AICustomModel.id(for: model),
             // Thinking tokens count against this limit on the 5.5 models, so leave headroom.
             max_tokens: 16000,
             temperature: model.temperature,
@@ -169,7 +169,8 @@ struct ClaudeProtocol: AIProviderProtocol {
 
 // Request
 private struct ClaudeMessagesRequest: Encodable {
-    let model: ClaudeModel
+    /// Model name sent to Anthropic (fork: custom model ID if set, see AICustomModel).
+    let model: String
     let max_tokens: Int
     let temperature: Double?
     let output_config: ClaudeOutputConfig?

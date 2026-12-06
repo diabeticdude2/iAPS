@@ -50,7 +50,7 @@ struct OpenAIProtocol: AIProviderProtocol {
         }
 
         let body = OpenAIResponsesRequest(
-            model: model,
+            model: AICustomModel.id(for: model),
             input: inputMessages,
             // Reasoning tokens count against this limit, so leave headroom above the JSON answer.
             max_output_tokens: 16000,
@@ -191,7 +191,8 @@ struct OpenAIProtocol: AIProviderProtocol {
 
 // Request
 private struct OpenAIResponsesRequest: Encodable {
-    let model: OpenAIModel
+    /// Model name sent to OpenAI (fork: custom model ID if set, see AICustomModel).
+    let model: String
     let input: [OpenAIResponsesMessage]
     let max_output_tokens: Int
     let temperature: Double?

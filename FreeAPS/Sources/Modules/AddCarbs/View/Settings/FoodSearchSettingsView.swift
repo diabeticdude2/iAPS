@@ -275,6 +275,18 @@ struct FoodSearchSettingsView: View {
                         )
                     }
 
+                    // Fork (weekly-report): type a newer model ID than the built-in list — no rebuild needed.
+                    Section(
+                        header: Text("Custom Model ID (advanced)"),
+                        footer: Text(
+                            "Leave empty to use the model picked above. To use a model newer than this list, type its exact ID from the provider (for example claude-fable-5-2). The model picked above still sets speed and timeouts, so pick the closest one. Only letters, numbers and . - _ : / are accepted; anything else is ignored."
+                        )
+                    ) {
+                        CustomModelRow(label: "Claude", key: AICustomModel.claudeKey, placeholder: "e.g. claude-fable-5-2")
+                        CustomModelRow(label: "OpenAI", key: AICustomModel.openAIKey, placeholder: "e.g. gpt-6.1-sol")
+                        CustomModelRow(label: "Gemini", key: AICustomModel.geminiKey, placeholder: "e.g. gemini-4-argon")
+                    }
+
                     Section(
                         header: Text("Localization"),
                         footer: Text(
@@ -643,5 +655,39 @@ struct AIModelDeprecationNotice: View {
             ),
             providerName
         )
+    }
+}
+
+/// Fork (weekly-report): one custom model ID field, saved straight to UserDefaults.
+private struct CustomModelRow: View {
+    let label: String
+    let key: String
+    let placeholder: String
+    @AppStorage private var value: String
+
+    init(label: String, key: String, placeholder: String) {
+        self.label = label
+        self.key = key
+        self.placeholder = placeholder
+        _value = AppStorage(wrappedValue: "", key)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(label)
+                Spacer()
+                TextField(placeholder, text: $value)
+                    .multilineTextAlignment(.trailing)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+            }
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                Text(AICustomModel.isValid(trimmed) ? "In use: \(trimmed)" : "Not valid, ignored — using the model picked above")
+                    .font(.caption)
+                    .foregroundStyle(AICustomModel.isValid(trimmed) ? Color.secondary : Color.red)
+            }
+        }
     }
 }

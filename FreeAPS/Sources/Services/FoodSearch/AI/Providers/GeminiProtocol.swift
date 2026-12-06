@@ -16,7 +16,7 @@ struct GeminiProtocol: AIProviderProtocol {
         responseSchema: AIResponseSchema?,
         telemetryCallback _: ((String) -> Void)?
     ) throws -> URLRequest {
-        let baseURL = baseURLTemplate.replacingOccurrences(of: "{model}", with: model.rawValue)
+        let baseURL = baseURLTemplate.replacingOccurrences(of: "{model}", with: AICustomModel.id(for: model))
 
         guard let url = URL(string: "\(baseURL)?key=\(apiKey)") else {
             throw AIFoodAnalysisError.requestCreationFailed

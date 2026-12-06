@@ -139,6 +139,9 @@ print("  settings changes in period %d (history back to %s), alerts %d" % (len(s
 for ch in st["changesDuringPeriod"][-5:]: print("    %s %s %s: %s -> %s" % (ch["at"][5:16], ch["file"], ch["key"] or "(file)", str(ch["before"])[:20], str(ch["after"])[:20]))
 for a in st["alerts"]: print("   ALERT:",a)
 for b in s["manualBoluses"]: print("    manual bolus %s %s U, minutes from meal: %s" % (b["at"][5:16], b["units"], b.get("minutesFromMeal","no meal within 90 min")))
+print("  site log entries %d" % len(d.get("siteLog",[])))
+for e in d.get("siteLog",[]): print("    %s %s %s %s" % (e["at"][5:16], e["event"], e.get("site",""), e.get("notes","")))
+for l in d.get("podAndSensorLifetimes",[]): print("    %s on %s at %s: %s" % (l["kind"], l["start"][5:16], l.get("site","?"), ("%s h" % l["hours"]) if "hours" in l else ("still on, %s h so far" % l["hoursSoFar"])))
 PY2
            ;;
   cleanold) # Removes the fake data the simulator wrote to the REAL app ID's iCloud folder, then deletes that old app

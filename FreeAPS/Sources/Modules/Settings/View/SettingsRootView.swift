@@ -14,6 +14,8 @@ extension Settings {
         @State private var showSettingsImport = false
         /// Fork (weekly-report): "Create Report" screen (on-demand weekly/90-day report).
         @State private var showCreateReport = false
+        /// Fork (weekly-report): pod and sensor site log.
+        @State private var showSiteLog = false
 
         @FetchRequest(
             entity: VNr.entity(),
@@ -100,6 +102,8 @@ extension Settings {
                         Button("Import Settings from File") { showSettingsImport = true }
                         // Fork (weekly-report): on-demand report (this week, 7/14/30/90 days) to share or save.
                         Button("Create Report") { showCreateReport = true }
+                        // Fork (weekly-report): log pod and Dexcom sensor changes with body site (saved on the phone).
+                        Button("Site Log") { showSiteLog = true }
                     } header: { Text("Configuration") }
 
                     Section {
@@ -284,6 +288,9 @@ extension Settings {
             }
             .sheet(isPresented: $showCreateReport) {
                 CreateReportView()
+            }
+            .sheet(isPresented: $showSiteLog) {
+                SiteLogView()
             }
             .alert(isPresented: $deletionAlert) {
                 alert(entity: entity)

@@ -344,6 +344,7 @@ final class DailyExportService {
             "overrides": overrides,
             "overrideHistory": overrideHistory,
             "tempTargets": tempTargets,
+            "siteLog": SiteLogStore.shared.exportRows(from: dayStart, to: dayEnd),
             "settings": settings
         ]
         document["completeness"] = completeness(
@@ -1103,6 +1104,8 @@ extension DailyExportService {
 
         var summaryDoc = header
         summaryDoc["summary"] = summary
+        summaryDoc["siteLog"] = SiteLogStore.shared.exportRows(from: from, to: to)
+        summaryDoc["podAndSensorLifetimes"] = SiteLogStore.shared.lifetimes(from: from, to: to)
         summaryDoc["completeness"] = completenessSection
         summaryDoc["settings"] = settingsSection
 
@@ -1214,7 +1217,11 @@ extension DailyExportService {
             row["manualBolusCount"] = manual.filter { $0.0 >= blockStart && $0.0 < blockEnd }.count
             if let last = tdd.last(where: { $0.0 >= blockStart && $0.0 < blockEnd }) {
                 row["tddAtEnd"] = dec(last.1, 1)
-                if row["fullDay"] as? Bool == true { tddByDay.append(last.1) }
+                // Average only days the phone has data for from the start (not a day cut short by an install,
+                // reinstall or a long outage), so a partial day cannot drag the average down.
+                if row["fullDay"] as? Bool == true, let first = glucose.first?.0, first <= blockStart.addingTimeInterval(3600) {
+                    tddByDay.append(last.1)
+                }
             }
             perDay.append(row)
             blockStart = blockEnd

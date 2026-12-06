@@ -361,6 +361,7 @@
 		ACB44B97E11E1B7193CB1C61 /* SettingsBackupService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44071031603577838AFB006E /* SettingsBackupService.swift */; };
 		24D8E97B583379BB80E53D3F /* DailyExportService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EF7DBDBE9784D1726EE5EE2 /* DailyExportService.swift */; };
 		FC0E6B1BBE40012CEA386168 /* CreateReportView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E6B4D574F4059166DE4910E /* CreateReportView.swift */; };
+		81A89D382F2DA0F866C34B37 /* SiteLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4030346BE37A0950DF8A5EF /* SiteLog.swift */; };
 		AD3D2CD42CD01B9EB8F26522 /* PumpConfigDataFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF65DA88F972B56090AD6AC3 /* PumpConfigDataFlow.swift */; };
 		B66D0F5F43AFE37E3EE56C24 /* SettingsRestoreReviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E844A37429E4995A03C4CCB /* SettingsRestoreReviewView.swift */; };
 		B7C465E9472624D8A2BE2A6A /* CalibrationsDataFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA241FB1663EC96FDBE64C8A /* CalibrationsDataFlow.swift */; };
@@ -1027,6 +1028,7 @@
 		44071031603577838AFB006E /* SettingsBackupService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsBackupService.swift; sourceTree = "<group>"; };
 		5EF7DBDBE9784D1726EE5EE2 /* DailyExportService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DailyExportService.swift; sourceTree = "<group>"; };
 		5E6B4D574F4059166DE4910E /* CreateReportView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CreateReportView.swift; sourceTree = "<group>"; };
+		D4030346BE37A0950DF8A5EF /* SiteLog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SiteLog.swift; sourceTree = "<group>"; };
 		44080E4709E3AE4B73054563 /* ConfigEditorProvider.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ConfigEditorProvider.swift; sourceTree = "<group>"; };
 		47DFCE895C930F784EF11843 /* CalibrationsStateModel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CalibrationsStateModel.swift; sourceTree = "<group>"; };
 		4DD795BA46B193644D48138C /* TargetsEditorRootView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TargetsEditorRootView.swift; sourceTree = "<group>"; };
@@ -2294,6 +2296,7 @@
 			children = (
 				5EF7DBDBE9784D1726EE5EE2 /* DailyExportService.swift */,
 				5E6B4D574F4059166DE4910E /* CreateReportView.swift */,
+				D4030346BE37A0950DF8A5EF /* SiteLog.swift */,
 			);
 			path = DailyExport;
 			sourceTree = "<group>";
@@ -3472,6 +3475,7 @@
 				ACB44B97E11E1B7193CB1C61 /* SettingsBackupService.swift in Sources */,
 				24D8E97B583379BB80E53D3F /* DailyExportService.swift in Sources */,
 				FC0E6B1BBE40012CEA386168 /* CreateReportView.swift in Sources */,
+				81A89D382F2DA0F866C34B37 /* SiteLog.swift in Sources */,
 				B66D0F5F43AFE37E3EE56C24 /* SettingsRestoreReviewView.swift in Sources */,
 				3894873A2614928B004DF424 /* DispatchTimer.swift in Sources */,
 				3895E4C625B9E00D00214B37 /* Preferences.swift in Sources */,

@@ -112,7 +112,12 @@ final class DailyExportService {
     private var cachedICloudFolder: URL?
     private var iCloudFolder: URL? {
         if let cachedICloudFolder { return cachedICloudFolder }
+        let lookupStart = Date()
         guard let container = fileManager.url(forUbiquityContainerIdentifier: nil) else { return nil }
+        let lookupSeconds = Date().timeIntervalSince(lookupStart)
+        if lookupSeconds >= 5 {
+            info(.service, "iCloud: folder found after \(Int(lookupSeconds)) s (slow iCloud answer)")
+        }
         let folder = container
             .appendingPathComponent("Documents", isDirectory: true)
             .appendingPathComponent("Daily Exports", isDirectory: true)
@@ -780,10 +785,17 @@ final class DailyExportService {
         let cloudDays = Set(cloudNames.compactMap { dayFromFileName($0, prefix: "iAPS-daily-") })
         let cutoffName = dayString(windowStart)
 
+        var copied: [String] = []
         for name in (try? fileManager.contentsOfDirectory(atPath: exports.path)) ?? [] {
             guard let day = dayFromFileName(name, prefix: "iAPS-daily-"), day >= cutoffName, !cloudDays.contains(day),
                   let data = try? Data(contentsOf: exports.appendingPathComponent(name)) else { continue }
-            coordinatedWrite(data, to: folder.appendingPathComponent(exportFileName(day)))
+            if coordinatedWrite(data, to: folder.appendingPathComponent(exportFileName(day))) { copied.append(day) }
+        }
+        if copied.isNotEmpty {
+            info(
+                .service,
+                "DailyExport: copied \(copied.count) day file(s) to iCloud: \(copied.sorted().joined(separator: ", "))"
+            )
         }
 
         for name in cloudNames {
@@ -796,15 +808,18 @@ final class DailyExportService {
         }
     }
 
-    private func coordinatedWrite(_ data: Data, to url: URL) {
+    /// Returns true when the file was written.
+    @discardableResult private func coordinatedWrite(_ data: Data, to url: URL) -> Bool {
         var coordinationError: NSError?
+        var ok = false
         NSFileCoordinator().coordinate(writingItemAt: url, options: .forReplacing, error: &coordinationError) { target in
-            do { try data.write(to: target, options: [.atomic]) }
-            catch { warning(.service, "DailyExport: iCloud write failed for \(url.lastPathComponent): \(error)") }
+            do { try data.write(to: target, options: [.atomic])
+                ok = true } catch { warning(.service, "DailyExport: iCloud write failed for \(url.lastPathComponent): \(error)") }
         }
         if let coordinationError {
             warning(.service, "DailyExport: iCloud coordination failed: \(coordinationError)")
         }
+        return ok
     }
 
     // MARK: - Simulator test helper (Debug builds only)
@@ -1034,13 +1049,14 @@ extension DailyExportService {
         let cloudNames = Set(((try? fileManager.contentsOfDirectory(atPath: cloud.path)) ?? []).map { n -> String in
             n.hasPrefix(".") && n.hasSuffix(".icloud") ? String(n.dropFirst().dropLast(".icloud".count)) : n
         })
+        var copied = 0
         for n in (try? fileManager.contentsOfDirectory(atPath: local.path)) ?? []
             where n.hasPrefix(prefix) && (n.hasSuffix(".json") || n.hasSuffix(".pdf")) && !cloudNames.contains(n)
         {
-            if let data = try? Data(contentsOf: local.appendingPathComponent(n)) {
-                coordinatedWrite(data, to: cloud.appendingPathComponent(n))
-            }
+            if let data = try? Data(contentsOf: local.appendingPathComponent(n)),
+               coordinatedWrite(data, to: cloud.appendingPathComponent(n)) { copied += 1 }
         }
+        if copied > 0 { info(.service, "DailyExport: copied \(copied) file(s) to iCloud \(name)") }
         if let cutoff { pruneByDate(folder: cloud, before: cutoff, coordinated: true) }
     }
 

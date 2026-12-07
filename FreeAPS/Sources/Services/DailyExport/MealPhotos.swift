@@ -171,16 +171,18 @@ final class MealPhotoStore {
         let cloudNames = Set(((try? fm.contentsOfDirectory(atPath: cloud.path)) ?? []).map { n -> String in
             n.hasPrefix(".") && n.hasSuffix(".icloud") ? String(n.dropFirst().dropLast(".icloud".count)) : n
         })
+        var photosCopied = 0
         func write(_ data: Data, _ name: String) {
             var error: NSError?
             NSFileCoordinator()
                 .coordinate(writingItemAt: cloud.appendingPathComponent(name), options: .forReplacing, error: &error) { target in
-                    try? data.write(to: target, options: [.atomic])
+                    if (try? data.write(to: target, options: [.atomic])) != nil, name.hasSuffix(".jpg") { photosCopied += 1 }
                 }
         }
         for name in local.files where !cloudNames.contains(name) {
             if let data = try? Data(contentsOf: folder.appendingPathComponent(name)) { write(data, name) }
         }
+        if photosCopied > 0 { info(.service, "MealPhotos: copied \(photosCopied) photo(s) to iCloud") }
         if let index = local.index { write(index, "meal-photos-index.json") }
         for name in cloudNames where name.hasSuffix(".jpg") && !local.files.contains(name) {
             var error: NSError?

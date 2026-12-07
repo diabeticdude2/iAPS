@@ -249,21 +249,28 @@ final class SettingsBackupService {
         dayFormatter.dateFormat = "yyyy-MM-dd"
         let daily = folder.appendingPathComponent("iAPS-settings-\(dayFormatter.string(from: Date())).json")
         let latest = folder.appendingPathComponent("iAPS-settings-latest.json")
-        coordinatedWrite(data, to: latest)
-        coordinatedWrite(data, to: daily)
+        let latestOK = coordinatedWrite(data, to: latest)
+        let dailyOK = coordinatedWrite(data, to: daily)
+        if latestOK, dailyOK {
+            info(.service, "SettingsBackup: iCloud copy saved (\(envelopes.count) settings files)")
+        }
         pruneICloudDailyCopies(in: folder)
     }
 
     /// iCloud files must be written through NSFileCoordinator so the sync daemon sees a consistent file.
-    private func coordinatedWrite(_ data: Data, to url: URL) {
+    /// Returns true when the file was written.
+    @discardableResult private func coordinatedWrite(_ data: Data, to url: URL) -> Bool {
         var coordinationError: NSError?
+        var ok = false
         NSFileCoordinator().coordinate(writingItemAt: url, options: .forReplacing, error: &coordinationError) { target in
-            do { try data.write(to: target, options: [.atomic]) }
-            catch { warning(.service, "SettingsBackup: iCloud write failed for \(url.lastPathComponent): \(error)") }
+            do { try data.write(to: target, options: [.atomic])
+                ok = true } catch {
+                warning(.service, "SettingsBackup: iCloud write failed for \(url.lastPathComponent): \(error)") }
         }
         if let coordinationError {
             warning(.service, "SettingsBackup: iCloud coordination failed: \(coordinationError)")
         }
+        return ok
     }
 
     private func pruneICloudDailyCopies(in folder: URL) {

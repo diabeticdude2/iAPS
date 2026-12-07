@@ -279,7 +279,7 @@ struct FoodSearchSettingsView: View {
                     Section(
                         header: Text("Custom Model ID (advanced)"),
                         footer: Text(
-                            "Leave empty to use the model picked above. To use a model newer than this list, type its exact ID from the provider (for example claude-fable-5-2). The model picked above still sets speed and timeouts, so pick the closest one. Only letters, numbers and . - _ : / are accepted; anything else is ignored."
+                            "Only used when a model from the SAME provider is picked above (Provider for AI Image / Text Analysis). Then this ID is sent instead of the picked one; the picked model still sets speed and timeouts, so pick the closest one (for example Claude Fable 5.1, with claude-fable-5-2 here). Type the provider's exact API ID — Claude IDs use dashes, not dots. Leave empty to use the picked model. Only letters, numbers and . - _ : / are accepted."
                         )
                     ) {
                         CustomModelRow(label: "Claude", key: AICustomModel.claudeKey, placeholder: "e.g. claude-fable-5-2")
@@ -684,9 +684,13 @@ private struct CustomModelRow: View {
             }
             let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty {
-                Text(AICustomModel.isValid(trimmed) ? "In use: \(trimmed)" : "Not valid, ignored — using the model picked above")
-                    .font(.caption)
-                    .foregroundStyle(AICustomModel.isValid(trimmed) ? Color.secondary : Color.red)
+                Text(
+                    AICustomModel.isValid(trimmed)
+                        ? "Sends \(trimmed) whenever a \(label) model is picked above"
+                        : "Not valid, ignored — using the model picked above"
+                )
+                .font(.caption)
+                .foregroundStyle(AICustomModel.isValid(trimmed) ? Color.secondary : Color.red)
             }
         }
     }

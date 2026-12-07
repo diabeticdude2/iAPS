@@ -875,6 +875,8 @@ extension DailyExportService {
     struct ReportFiles {
         let raw: URL
         let summary: URL
+        /// PDF for doctor visits (on-demand reports only).
+        var pdf: URL? = nil
     }
 
     struct ReportError: LocalizedError {
@@ -980,7 +982,8 @@ extension DailyExportService {
             label: range.fileLabel,
             reason: "on-demand",
             baseName: baseName,
-            folder: folder
+            folder: folder,
+            makePDF: true
         )
         else { return .failure(ReportError(message: "The report could not be written. See the log for details.")) }
 
@@ -996,7 +999,9 @@ extension DailyExportService {
 
     // MARK: Writing
 
-    private func writeReport(from: Date, to: Date, label: String, reason: String, baseName: String, folder: URL) -> ReportFiles? {
+    private func writeReport(
+        from: Date, to: Date, label: String, reason: String, baseName: String, folder: URL, makePDF: Bool = false
+    ) -> ReportFiles? {
         let report = buildReport(from: from, to: to, label: label, reason: reason)
         let rawURL = folder.appendingPathComponent("\(baseName).json")
         let summaryURL = folder.appendingPathComponent("\(baseName)-summary.json")
@@ -1014,7 +1019,12 @@ extension DailyExportService {
                 return nil
             }
         }
-        return ReportFiles(raw: rawURL, summary: summaryURL)
+        var files = ReportFiles(raw: rawURL, summary: summaryURL)
+        if makePDF {
+            let pdfURL = folder.appendingPathComponent("\(baseName)-doctor.pdf")
+            if DoctorPDF.make(from: report.raw, to: pdfURL) { files.pdf = pdfURL }
+        }
+        return files
     }
 
     /// Copies local files that iCloud does not have yet. `deleteOlderThan` = remove iCloud files last changed
@@ -1025,7 +1035,7 @@ extension DailyExportService {
             n.hasPrefix(".") && n.hasSuffix(".icloud") ? String(n.dropFirst().dropLast(".icloud".count)) : n
         })
         for n in (try? fileManager.contentsOfDirectory(atPath: local.path)) ?? []
-            where n.hasPrefix(prefix) && n.hasSuffix(".json") && !cloudNames.contains(n)
+            where n.hasPrefix(prefix) && (n.hasSuffix(".json") || n.hasSuffix(".pdf")) && !cloudNames.contains(n)
         {
             if let data = try? Data(contentsOf: local.appendingPathComponent(n)) {
                 coordinatedWrite(data, to: cloud.appendingPathComponent(n))
@@ -1324,6 +1334,34 @@ extension DailyExportService {
             cycles.last(where: { $0.0 <= t && t.timeIntervalSince($0.0) <= 15 * 60 })?.1
         }
 
+        // Notes for each low / high: everything logged from 3 h before it started until 1 h after it ended
+        // (Site & Event Log entries and meals), oldest first.
+        let siteEntries = SiteLogStore.shared.all()
+        let namedMeals: [(Date, Double, String?)] = (data["meals"] ?? []).compactMap { row in
+            guard let t = parseTimestamp(row["actualDate"]) else { return nil }
+            let note = (row["note"] as? String).flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
+            return (t, num(row["carbs"]) ?? 0, note)
+        }
+        let noteTime: DateFormatter = {
+            let f = DateFormatter()
+            f.dateFormat = "MMM d h:mm a"
+            return f
+        }()
+        func notes(from a: Date, to b: Date) -> [String] {
+            var items: [(Date, String)] = []
+            for e in siteEntries where e.at >= a && e.at <= b {
+                var line = e.event
+                if let site = e.site { line += " (\(site))" }
+                if let grams = e.grams { line += " \(Int(grams)) g" }
+                if let n = e.notes, !n.isEmpty { line += ": \(n)" }
+                items.append((e.at, line))
+            }
+            for m in namedMeals where m.0 >= a && m.0 <= b {
+                items.append((m.0, "Meal \(Int(m.1)) g" + (m.2.map { ": \($0)" } ?? "")))
+            }
+            return items.sorted { $0.0 < $1.0 }.map { "\(noteTime.string(from: $0.0)) \($0.1)" }
+        }
+
         let lows: [[String: Any]] = runs { $0 < 70 }.compactMap { run in
             guard let start = run.first?.0, let end = run.last?.0,
                   let nadir = run.min(by: { $0.1 < $1.1 }) else { return nil }
@@ -1335,7 +1373,8 @@ extension DailyExportService {
                 "nadir": Int(nadir.1), "nadirAt": iso(nadir.0),
                 "smbUnits3hBefore": dec(units("smb", before, start), 2),
                 "manualBolusUnits3hBefore": dec(units("manual", before, start), 2),
-                "iobAtStart": c?["iob"] ?? NSNull(), "cobAtStart": c?["cob"] ?? NSNull()
+                "iobAtStart": c?["iob"] ?? NSNull(), "cobAtStart": c?["cob"] ?? NSNull(),
+                "notes": notes(from: start.addingTimeInterval(-3 * 3600), to: end.addingTimeInterval(3600))
             ]
         }
 
@@ -1351,7 +1390,8 @@ extension DailyExportService {
                         .reduce(0) { $0 + $1.1 },
                     0
                 ),
-                "smbUnitsDuring": dec(units("smb", start, end.addingTimeInterval(1)), 2)
+                "smbUnitsDuring": dec(units("smb", start, end.addingTimeInterval(1)), 2),
+                "notes": notes(from: start.addingTimeInterval(-3 * 3600), to: end.addingTimeInterval(3600))
             ]
         }
 

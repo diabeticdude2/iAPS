@@ -30,6 +30,16 @@ Every file is saved on the phone first. If iCloud is down, the app keeps working
 2. Ask for the weekly review. The finished review is saved as a document you can read on the phone.
 3. The full file (raw data) is for reviews on the Mac and for monthly / yearly reviews.
 
+## PDF for doctor visits
+
+1. Settings → **Create Report**. Optional: type your name under **Doctor PDF** (printed on every page).
+2. Pick **Last 90 days** (or any period) → **Create Report** → **Share PDF for Doctor** (AirDrop, Mail, Print, Files).
+3. Pages: summary (time in range with hours, mean, GMI, CV, TDD, SMB vs manual bolus, carbs, lows, rescue carbs,
+   pod/sensor changes, equipment problems) · glucose by time of day (AGP: median, 25–75 %, 5–95 %) · daily table ·
+   lows and long highs, each with the notes logged from 3 h before until 1 h after it (meals, rescue carbs,
+   problems, site changes, notes) · current settings and every settings change in the period.
+4. The PDF is also saved to iCloud Drive → Reports (deleted after 90 days).
+
 ## Autotune for reports (without changing dosing)
 
 iAPS keeps only the latest autotune result. This fork keeps every result, so reports can show how autotune's

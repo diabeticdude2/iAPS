@@ -11,6 +11,7 @@ struct CreateReportView: View {
     @State private var shareItems: [URL] = []
     @State private var showShare = false
     @State private var healthMessage: String?
+    @AppStorage(DoctorPDF.nameKey) private var nameOnReport = ""
 
     var body: some View {
         NavigationView {
@@ -51,11 +52,23 @@ struct CreateReportView: View {
                         Button("Share Summary (small, for a chat)") { share([files.summary]) }
                         Button("Share Full Report (raw data + summary)") { share([files.raw]) }
                         Button("Share Both") { share([files.summary, files.raw]) }
+                        if let pdf = files.pdf {
+                            Button("Share PDF for Doctor") { share([pdf]) }
+                        }
                     } header: {
                         Text("Report ready")
                     } footer: {
                         Text("Also saved to iCloud Drive in the Reports folder. On-demand reports are deleted after 90 days.")
                     }
+                }
+
+                Section {
+                    TextField("Name on the PDF (optional)", text: $nameOnReport)
+                        .textInputAutocapitalization(.words)
+                } header: { Text("Doctor PDF") } footer: {
+                    Text(
+                        "Every report also makes a PDF for doctor visits (summary, glucose by time of day, daily table, lows, settings). Last 90 days is the usual choice for a visit."
+                    )
                 }
 
                 Section {

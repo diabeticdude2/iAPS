@@ -1,7 +1,7 @@
 #!/bin/bash
 # Fork test helper (weekly-report branch) — iOS SIMULATOR ONLY. Never points at a phone.
 # Usage: ForkTools/simtest.sh show | status | files | backups | icloud | stop | start | reinstall | snapshot | badsnapshot | reset | delete | break
-#        daily | dailytest | dailytoday | dailytestoff | dailyreset | weekly | cleanold   (feature 2: daily export)
+#        daily | dailytest | dailytoday | dailytestoff | dailyreset | weekly | cleanold | pdf   (feature 2: daily export)
 # reset / delete / break close the app first by themselves; start it again with "start" or by tapping its icon.
 set -e
 cd "$(dirname "$0")/.."
@@ -168,6 +168,9 @@ PY2
            done
            if [ -n "$OLDBID" ]; then xcrun simctl uninstall booted "$OLDBID" && echo "Removed the old app ($OLDBID) from the simulator."; fi
            echo "Now in the Simulator menu: Features > Trigger iCloud Sync, so iCloud deletes the files too.";;
+  pdf)     P=$(ls -1t "$DX/reports"/*-doctor.pdf 2>/dev/null | head -1)
+           [ -n "$P" ] || { echo "No doctor PDF yet. Create Report in the app first."; exit 0; }
+           cp "$P" ~/Desktop/ && echo "Copied ${P##*/} to your Desktop." && open ~/Desktop/"${P##*/}";;
   dailytoday) touch "$APP/Documents/daily-export-test-today"
            echo "Test flag set. Within 10 min of the next loop (or right after an app restart), today-so-far is written as iAPS-daily-TEST-today.json (phone only, Debug builds only). Then run: $0 daily";;
   dailytestoff) rm -f "$APP/Documents/daily-export-test-today" "$DX/exports/iAPS-daily-TEST-today.json"
@@ -182,5 +185,5 @@ PY
            echo "Set Auto ISF Max back to factory default 1.2 (simulates the Oct 2 reset). Now: $(val)";;
   delete)  stopapp; mv "$S" "/tmp/freeaps_settings.removed-$(date +%s).json"; echo "Moved the settings file away (simulates a lost file).";;
   break)   stopapp; echo 'this is not json' > "$S"; echo "Overwrote the settings file with junk (simulates a corrupt file).";;
-  *)       echo "Usage: $0 show | status | files | backups | icloud | stop | start | reinstall | snapshot | badsnapshot | reset | delete | break | daily | dailytest | dailytoday | dailytestoff | dailyreset | weekly | cleanold"; exit 1;;
+  *)       echo "Usage: $0 show | status | files | backups | icloud | stop | start | reinstall | snapshot | badsnapshot | reset | delete | break | daily | dailytest | dailytoday | dailytestoff | dailyreset | weekly | cleanold | pdf"; exit 1;;
 esac

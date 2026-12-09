@@ -114,9 +114,12 @@
 		<string>bluetooth-peripheral</string>
 		<string>processing</string>
 	</array>
+	<!-- Fork: Xcode does NOT expand build variables in plist KEYS, so $(BUNDLE_IDENTIFIER) here stayed literal and the
+	     iCloud Drive folder was hidden (found 2026-12-09). Must match the app's real iCloud container exactly.
+	     Live app ID only. Change this line if the app ID ever changes. -->
 	<key>NSUbiquitousContainers</key>
 	<dict>
-		<key>iCloud.$(BUNDLE_IDENTIFIER)</key>
+		<key>iCloud.ru.artpancreas.9BAY4F65U6.FreeAPS</key>
 		<dict>
 			<key>NSUbiquitousContainerIsDocumentScopePublic</key>
 			<true/>

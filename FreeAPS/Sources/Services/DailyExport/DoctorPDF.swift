@@ -5,7 +5,7 @@ import UIKit
 ///
 /// Pages: summary (time in range, glucose, insulin, carbs, events) · AGP (glucose by time of day, median with
 /// 25–75 % and 5–95 % bands) · daily table (calendar days) · lows · settings and settings changes.
-/// US Letter, mg/dL. Drawing uses UIGraphicsPDFRenderer, which is safe off the main thread.
+/// US Letter; glucose shown in the user's unit (report values are mg/dL). Drawing uses UIGraphicsPDFRenderer, which is safe off the main thread.
 enum DoctorPDF {
     static let nameKey = "fork.doctorReport.name"
 
@@ -62,6 +62,7 @@ enum DoctorPDF {
         let events: [String: Any]
         let days: [Day]
         let name: String
+        let mmol: Bool
 
         init(_ raw: [String: Any]) {
             func date(_ v: Any?) -> Date? {
@@ -91,6 +92,7 @@ enum DoctorPDF {
             lifetimes = (raw["podAndSensorLifetimes"] as? [[String: Any]]) ?? []
             events = (raw["eventSummary"] as? [String: Any]) ?? [:]
             name = (UserDefaults.standard.string(forKey: DoctorPDF.nameKey) ?? "").trimmingCharacters(in: .whitespaces)
+            mmol = ((raw["glucoseUnits"] as? [String: Any])?["display"] as? String) == "mmol/L"
 
             // Calendar days
             let cal = Calendar.current
@@ -150,6 +152,22 @@ enum DoctorPDF {
         static let veryHigh = UIColor(red: 0.95, green: 0.50, blue: 0.10, alpha: 1)
 
         private var width: CGFloat { page.width - 2 * margin }
+
+        // Glucose in the user's unit. Report values are always mg/dL.
+        private var unitName: String { data.mmol ? "mmol/L" : "mg/dL" }
+        /// A mg/dL value as a number in the user's unit (no unit name).
+        private func gv(_ mgdl: Double) -> String {
+            data.mmol ? String(format: "%.1f", mgdl * 0.0555) : String(format: "%.0f", mgdl)
+        }
+
+        /// A mg/dL report value with the unit name.
+        private func gu(_ v: Any?) -> String { num(v).map { gv($0) + " " + unitName } ?? "–" }
+        /// Standard thresholds, using the usual mmol/L labels (e.g. 70 -> 3.9, 180 -> 10.0).
+        private func t(_ mgdl: Int) -> String {
+            guard data.mmol else { return "\(mgdl)" }
+            let labels = [54: "3.0", 60: "3.3", 69: "3.8", 70: "3.9", 180: "10.0", 181: "10.1", 250: "13.9"]
+            return labels[mgdl] ?? gv(Double(mgdl))
+        }
 
         private func period() -> String {
             let f = DateFormatter()
@@ -232,11 +250,11 @@ enum DoctorPDF {
 
             // Time in range bar (left) + numbers (right)
             let bands: [(String, Double, UIColor)] = [
-                ("Very high  >250", num(g["percentAbove250"]) ?? 0, Self.veryHigh),
-                ("High  181–250", num(g["percent181to250"]) ?? 0, Self.high),
-                ("In range  70–180", num(g["percentInRange70to180"]) ?? 0, Self.inRange),
-                ("Low  54–69", max(0, (num(g["percentBelow70"]) ?? 0) - (num(g["percentBelow54"]) ?? 0)), Self.low),
-                ("Very low  <54", num(g["percentBelow54"]) ?? 0, Self.veryLow)
+                ("Very high  >\(t(250))", num(g["percentAbove250"]) ?? 0, Self.veryHigh),
+                ("High  \(t(181))–\(t(250))", num(g["percent181to250"]) ?? 0, Self.high),
+                ("In range  \(t(70))–\(t(180))", num(g["percentInRange70to180"]) ?? 0, Self.inRange),
+                ("Low  \(t(54))–\(t(69))", max(0, (num(g["percentBelow70"]) ?? 0) - (num(g["percentBelow54"]) ?? 0)), Self.low),
+                ("Very low  <\(t(54))", num(g["percentBelow54"]) ?? 0, Self.veryLow)
             ]
             let barTop = y
             let barHeight: CGFloat = 260
@@ -262,7 +280,7 @@ enum DoctorPDF {
             UIColor.black.setStroke()
             UIBezierPath(rect: barRect).stroke()
             text(
-                "Targets: in range > 70 %, < 70 below 4 %, < 54 below 1 %, > 250 below 5 %",
+                "Targets: in range > 70 %, < \(t(70)) below 4 %, < \(t(54)) below 1 %, > \(t(250)) below 5 % (\(unitName))",
                 size: 8,
                 color: .gray,
                 x: margin,
@@ -275,11 +293,11 @@ enum DoctorPDF {
             y = barTop
             text("Glucose", size: 12, bold: true, x: colX, y: y)
             y += 18
-            row("Mean", n(g["mean"], " mg/dL"), x: colX, labelWidth: 110)
+            row("Mean", gu(g["mean"]), x: colX, labelWidth: 110)
             row("GMI", n(g["gmiPercent"], " %"), x: colX, labelWidth: 110)
             row("CV (variability)", n(g["cvPercent"], " %"), x: colX, labelWidth: 110)
-            row("SD", n(g["sd"], " mg/dL"), x: colX, labelWidth: 110)
-            row("Lowest / highest", "\(n(g["min"])) / \(n(g["max"])) mg/dL", x: colX, labelWidth: 110)
+            row("SD", gu(g["sd"]), x: colX, labelWidth: 110)
+            row("Lowest / highest", "\(num(g["min"]).map { gv($0) } ?? "–") / \(gu(g["max"]))", x: colX, labelWidth: 110)
             row(
                 "CGM data",
                 expected > 0 ? String(format: "%.0f %% of the time", readings / expected * 100) : "–",
@@ -304,8 +322,11 @@ enum DoctorPDF {
             y += 18
             let lows = (data.summary["lows"] as? [[String: Any]]) ?? []
             let severe = lows.filter { (num($0["nadir"]) ?? 100) < 54 }.count
-            row("Lows (< 70 for 15 min+ or < 60)", "\(lows.count)  (of which below 54: \(severe))")
-            row("Long highs (> 180 for 2 h+ or > 250)", "\(((data.summary["highs"] as? [[String: Any]]) ?? []).count)")
+            row("Lows (< \(t(70)) for 15 min+ or < \(t(60)))", "\(lows.count)  (of which below \(t(54)): \(severe))")
+            row(
+                "Long highs (> \(t(180)) for 2 h+ or > \(t(250)))",
+                "\(((data.summary["highs"] as? [[String: Any]]) ?? []).count)"
+            )
             let rescueCount = Int(num(data.events["rescueCarbsCount"]) ?? 0)
             row("Rescue carbs", "\(rescueCount) \(rescueCount == 1 ? "time" : "times"), \(n(data.events["rescueCarbsGrams"])) g")
             let pods = data.lifetimes.filter { ($0["kind"] as? String) == "pod" }.compactMap { num($0["hours"]) }
@@ -334,7 +355,7 @@ enum DoctorPDF {
         mutating func agpPage() {
             newPage("Glucose by time of day (AGP)")
             text(
-                "All days overlaid. Line = median; dark band = 25–75 %; light band = 5–95 %. Green lines = 70 and 180 mg/dL.",
+                "All days overlaid. Line = median; dark band = 25–75 %; light band = 5–95 %. Green lines = \(t(70)) and \(t(180)) \(unitName).",
                 size: 9,
                 color: .darkGray,
                 x: margin,
@@ -369,12 +390,16 @@ enum DoctorPDF {
 
             // Axes and grid
             UIColor(white: 0.9, alpha: 1).setStroke()
-            for v in stride(from: 50.0, through: 350.0, by: 50.0) {
+            // Grid lines in the user's unit: every 50 mg/dL, or every 3 mmol/L
+            let gridLines: [(Double, String)] = data.mmol
+                ? stride(from: 3.0, through: 18.0, by: 3.0).map { ($0 / 0.0555, String(format: "%.0f", $0)) }
+                : stride(from: 50.0, through: 350.0, by: 50.0).map { ($0, "\(Int($0))") }
+            for (v, label) in gridLines {
                 let path = UIBezierPath()
                 path.move(to: CGPoint(x: chart.minX, y: py(v)))
                 path.addLine(to: CGPoint(x: chart.maxX, y: py(v)))
                 path.stroke()
-                text("\(Int(v))", size: 7, color: .gray, x: margin, y: py(v) - 5, width: 26, align: .right)
+                text(label, size: 7, color: .gray, x: margin, y: py(v) - 5, width: 26, align: .right)
             }
             for h in stride(from: 0, through: 24, by: 3) {
                 let x = px(Double(h) * 60)
@@ -431,7 +456,7 @@ enum DoctorPDF {
 
             // By hour table: % low / % high
             let byHour = (data.summary["byHour"] as? [[String: Any]]) ?? []
-            text("Share of readings below 70 / above 180, by hour", size: 11, bold: true, x: margin, y: y)
+            text("Share of readings below \(t(70)) / above \(t(180)) \(unitName), by hour", size: 11, bold: true, x: margin, y: y)
             y += 16
             let colW = width / 12
             for (i, h) in byHour.enumerated() {
@@ -452,7 +477,20 @@ enum DoctorPDF {
         // MARK: Daily table
 
         mutating func dailyPages() {
-            let headers = ["Date", "In range", "<70", "<54", ">180", "Mean", "Min", "Max", "Carbs g", "SMB U", "Bolus U", "TDD U"]
+            let headers = [
+                "Date",
+                "In range",
+                "<\(t(70))",
+                "<\(t(54))",
+                ">\(t(180))",
+                "Mean",
+                "Min",
+                "Max",
+                "Carbs g",
+                "SMB U",
+                "Bolus U",
+                "TDD U"
+            ]
             let widths: [CGFloat] = [70, 44, 36, 36, 38, 38, 32, 32, 44, 40, 42, 40]
             let f = DateFormatter()
             f.dateFormat = "EEE MMM d"
@@ -480,9 +518,9 @@ enum DoctorPDF {
                     p(g.filter { $0 < 70 }.count),
                     p(g.filter { $0 < 54 }.count),
                     p(g.filter { $0 > 180 }.count),
-                    g.isEmpty ? "–" : String(format: "%.0f", g.reduce(0, +) / count),
-                    g.min().map { String(format: "%.0f", $0) } ?? "–",
-                    g.max().map { String(format: "%.0f", $0) } ?? "–",
+                    g.isEmpty ? "–" : gv(g.reduce(0, +) / count),
+                    g.min().map { gv($0) } ?? "–",
+                    g.max().map { gv($0) } ?? "–",
                     String(format: "%.0f", day.carbs),
                     String(format: "%.1f", day.smb),
                     String(format: "%.1f", day.manual),
@@ -519,7 +557,7 @@ enum DoctorPDF {
             y += 18
             if lows.isEmpty {
                 text(
-                    "No lows below 70 lasting 15 minutes or more, and none below 60.",
+                    "No lows below \(t(70)) lasting 15 minutes or more, and none below \(t(60)).",
                     size: 10,
                     color: .darkGray,
                     x: margin,
@@ -535,7 +573,7 @@ enum DoctorPDF {
                 ensureSpace(16, "Lows (continued)")
                 let start = (low["start"] as? String).flatMap { isoIn.date(from: $0) }
                 text(
-                    "\(start.map { f.string(from: $0) } ?? "–")   lowest \(n(low["nadir"])) mg/dL   \(n(low["minutes"])) min",
+                    "\(start.map { f.string(from: $0) } ?? "–")   lowest \(gu(low["nadir"]))   \(n(low["minutes"])) min",
                     size: 9, bold: true, x: margin, y: y
                 )
                 y += 13
@@ -549,7 +587,13 @@ enum DoctorPDF {
             let highs = (data.summary["highs"] as? [[String: Any]]) ?? []
             y += 10
             ensureSpace(40, "Highs")
-            text("Long highs (\(highs.count)) — above 180 for 2 h+ or above 250", size: 12, bold: true, x: margin, y: y)
+            text(
+                "Long highs (\(highs.count)) — above \(t(180)) for 2 h+ or above \(t(250)) \(unitName)",
+                size: 12,
+                bold: true,
+                x: margin,
+                y: y
+            )
             y += 18
             if highs.isEmpty {
                 text("None.", size: 10, color: .darkGray, x: margin, y: y)
@@ -559,7 +603,7 @@ enum DoctorPDF {
                 ensureSpace(16, "Highs (continued)")
                 let start = (high["start"] as? String).flatMap { isoIn.date(from: $0) }
                 text(
-                    "\(start.map { f.string(from: $0) } ?? "–")   highest \(n(high["max"])) mg/dL   \(n(high["minutes"])) min",
+                    "\(start.map { f.string(from: $0) } ?? "–")   highest \(gu(high["max"]))   \(n(high["minutes"])) min",
                     size: 9, bold: true, x: margin, y: y
                 )
                 y += 13
@@ -621,16 +665,19 @@ enum DoctorPDF {
             let basal = ((file(OpenAPS.Settings.basalProfile) as? [[String: Any]]) ?? []).map {
                 "\(time($0["minutes"], start: $0["start"]))   \(n($0["rate"])) U/h"
             }
-            let isf =
-                (((file(OpenAPS.Settings.insulinSensitivities) as? [String: Any])?["sensitivities"] as? [[String: Any]]) ?? [])
-                    .map {
-                        "\(time($0["offset"], start: $0["start"]))   \(n($0["sensitivity"])) mg/dL/U"
-                    }
+            let isfFile = file(OpenAPS.Settings.insulinSensitivities) as? [String: Any]
+            let isfUnits = (isfFile?["units"] as? String) ?? "mg/dL"
+            let isf = ((isfFile?["sensitivities"] as? [[String: Any]]) ?? [])
+                .map {
+                    "\(time($0["offset"], start: $0["start"]))   \(n($0["sensitivity"])) \(isfUnits)/U"
+                }
             let cr = (((file(OpenAPS.Settings.carbRatios) as? [String: Any])?["schedule"] as? [[String: Any]]) ?? []).map {
                 "\(time($0["offset"], start: $0["start"]))   1 U : \(n($0["ratio"])) g"
             }
-            let targets = (((file(OpenAPS.Settings.bgTargets) as? [String: Any])?["targets"] as? [[String: Any]]) ?? []).map {
-                "\(time($0["offset"], start: $0["start"]))   \(n($0["low"]))–\(n($0["high"])) mg/dL"
+            let targetFile = file(OpenAPS.Settings.bgTargets) as? [String: Any]
+            let targetUnits = (targetFile?["units"] as? String) ?? "mg/dL"
+            let targets = ((targetFile?["targets"] as? [[String: Any]]) ?? []).map {
+                "\(time($0["offset"], start: $0["start"]))   \(n($0["low"]))–\(n($0["high"])) \(targetUnits)"
             }
             column(0, "Basal rates", basal.isEmpty ? ["–"] : basal)
             column(1, "Insulin sensitivity (ISF)", isf.isEmpty ? ["–"] : isf)

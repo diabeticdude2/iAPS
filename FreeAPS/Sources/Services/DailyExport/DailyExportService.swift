@@ -1113,6 +1113,14 @@ extension DailyExportService {
         return (all, sources)
     }
 
+    /// The unit the user picked in iAPS ("mg/dL" or "mmol/L").
+    private func displayGlucoseUnits() -> String {
+        guard let url = documentsURL?.appendingPathComponent(OpenAPS.FreeAPS.settings),
+              let fa = readJSONObject(url) as? [String: Any],
+              let units = fa["units"] as? String else { return "mg/dL" }
+        return units
+    }
+
     private func currentSettings() -> [String: Any] {
         var current: [String: Any] = [:]
         for file in SettingsBackupService.watchedFiles.sorted() {
@@ -1183,6 +1191,13 @@ extension DailyExportService {
             "reason": reason,
             "appVersion": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?",
             "bundleIdentifier": Bundle.main.bundleIdentifier ?? "?",
+            "glucoseUnits": [
+                "display": displayGlucoseUnits(),
+                "values": "mg/dL",
+                "note": "Every glucose number in summary, lows, highs, bands and raw data is mg/dL, whatever unit the "
+                    + "user picked (mmol/L = mg/dL x 0.0555). Settings files (ISF, targets) are stored in the unit named "
+                    + "in each file's own units field."
+            ] as [String: Any],
             "notYetAvailable": [String]()
         ]
 
@@ -1350,6 +1365,113 @@ extension DailyExportService {
             cycles.last(where: { $0.0 <= t && t.timeIntervalSince($0.0) <= 15 * 60 })?.1
         }
 
+        // MARK: Auto ISF factors
+
+        // Same method as the Friday review: the winner is the plain largest value (ties go to the first in
+        // acce, bg, dura, pp order) and the BG bands match the 2026-09-04 baseline, so weeks stay comparable.
+        // "At the cap" = the strongest factor (weakened by acce when acce < 1, as the loop does) reached Auto ISF Max.
+        let autoISFMax: Double? = {
+            guard let url = documentsURL?.appendingPathComponent(OpenAPS.FreeAPS.settings),
+                  let fa = readJSONObject(url) as? [String: Any] else { return nil }
+            return num(fa["autoisf_max"])
+        }()
+        let factorNames = ["acce", "bg", "dura", "pp"]
+        let factorRegex = try? NSRegularExpression(
+            pattern: "acce:\\s*([\\d.]+),\\s*bg:\\s*([\\d.]+),\\s*dura:\\s*([\\d.]+),\\s*pp:\\s*([\\d.]+)"
+        )
+        struct FactorCycle {
+            let at: Date
+            let glucose: Double
+            let values: [Double]
+            let winner: String
+            let lift: Double
+            let atCap: Bool
+            let row: [String: Any]
+        }
+        let factorCycles: [FactorCycle] = cycles.compactMap { item in
+            let (t, row) = item
+            guard let text = row["reasons"] as? String, let regex = factorRegex,
+                  let m = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) else { return nil }
+            let values: [Double] = (1 ... 4).compactMap { i in
+                Range(m.range(at: i), in: text).flatMap { Double(text[$0]) }
+            }
+            guard values.count == 4 else { return nil }
+            var w = 0
+            for i in 1 ..< 4 where values[i] > values[w] { w = i }
+            var lift = values[w]
+            if values[0] < 1 { lift *= values[0] }
+            let atCap = autoISFMax.map { lift >= $0 - 0.005 } ?? false
+            return FactorCycle(
+                at: t, glucose: num(row["glucose"]) ?? 0, values: values,
+                winner: factorNames[w], lift: lift, atCap: atCap, row: row
+            )
+        }
+        func winShare(_ list: [FactorCycle]) -> [String: Any] {
+            var counts: [String: Int] = [:]
+            for c in list { counts[c.winner, default: 0] += 1 }
+            let n = Double(max(list.count, 1))
+            var out: [String: Any] = ["cycles": list.count]
+            for name in factorNames { out[name + "Percent"] = dec(Double(counts[name] ?? 0) / n * 100, 1) }
+            return out
+        }
+        let factorBands: [(String, Double, Double)] = [
+            ("under 90", 1, 90), ("90-119", 90, 120), ("120-149", 120, 150),
+            ("150-179", 150, 180), ("180-209", 180, 210), ("210+", 210, 10000)
+        ]
+        let bandMmol: [String: String] = [
+            "under 90": "under 5.0", "90-119": "5.0-6.6", "120-149": "6.7-8.2",
+            "150-179": "8.3-9.9", "180-209": "10.0-11.6", "210+": "11.7+"
+        ]
+        let factorsByBand: [[String: Any]] = factorBands.map { band in
+            let inBand = factorCycles.filter { $0.glucose >= band.1 && $0.glucose < band.2 }
+            var row = winShare(inBand)
+            row["band"] = band.0
+            row["bandMmolL"] = bandMmol[band.0] ?? ""
+            for (i, name) in factorNames.enumerated() {
+                row[name + "Max"] = inBand.map { $0.values[i] }.max().map { dec($0, 2) as Any } ?? NSNull()
+            }
+            row["percentAtCap"] = dec(Double(inBand.filter(\.atCap).count) / Double(max(inBand.count, 1)) * 100, 1)
+            return row
+        }
+        func factorCycle(atOrBefore t: Date) -> FactorCycle? {
+            factorCycles.last(where: { $0.at <= t && t.timeIntervalSince($0.at) <= 10 * 60 })
+        }
+        let smbTotalUnits = smb.reduce(0) { $0 + $1.2 }
+        let smbAtCapUnits = smb.filter { factorCycle(atOrBefore: $0.0)?.atCap == true }.reduce(0) { $0 + $1.2 }
+        let capCycles = factorCycles.filter(\.atCap).count
+        let autoISFCap: [String: Any] = [
+            "autoISFMax": autoISFMax.map { dec($0, 2) as Any } ?? NSNull(),
+            "cyclesAtCap": capCycles,
+            "percentOfCyclesAtCap": dec(Double(capCycles) / Double(max(factorCycles.count, 1)) * 100, 1),
+            "smbUnitsAtCap": dec(smbAtCapUnits, 2),
+            "percentOfSmbUnitsAtCap": dec(smbTotalUnits > 0 ? smbAtCapUnits / smbTotalUnits * 100 : 0, 1)
+        ]
+        // Every loop cycle in a window, one row each, so a review can zoom in on any part of it (e.g. the last 30 min).
+        func factorRows(from a: Date, to b: Date) -> [[String: Any]] {
+            factorCycles.filter { $0.at >= a && $0.at < b }.map { c in
+                [
+                    "at": iso(c.at), "glucose": Int(c.glucose),
+                    "acce": dec(c.values[0], 2), "bg": dec(c.values[1], 2),
+                    "dura": dec(c.values[2], 2), "pp": dec(c.values[3], 3),
+                    "winner": c.winner, "finalRatio": dec(c.lift, 2), "atCap": c.atCap,
+                    "smbUnits": c.row["smb"] ?? NSNull(), "iob": c.row["iob"] ?? NSNull(),
+                    "cob": c.row["cob"] ?? NSNull(), "insulinReq": c.row["insulinReq"] ?? NSNull()
+                ] as [String: Any]
+            }
+        }
+        func hourBeforeLow(_ start: Date) -> [String: Any] {
+            let h = start.addingTimeInterval(-3600)
+            let half = start.addingTimeInterval(-1800)
+            return [
+                "winners60min": winShare(factorCycles.filter { $0.at >= h && $0.at < start }),
+                "winners30min": winShare(factorCycles.filter { $0.at >= half && $0.at < start }),
+                "smbUnits60min": dec(units("smb", h, start), 2),
+                "smbUnits30min": dec(units("smb", half, start), 2),
+                "carbs60min": dec(meals.filter { $0.0 >= h && $0.0 < start }.reduce(0) { $0 + $1.1 }, 0),
+                "cycles": factorRows(from: h, to: start)
+            ]
+        }
+
         // Notes for each low / high: everything logged from 3 h before it started until 1 h after it ended
         // (Site & Event Log entries and meals), oldest first.
         let siteEntries = SiteLogStore.shared.all()
@@ -1390,6 +1512,7 @@ extension DailyExportService {
                 "smbUnits3hBefore": dec(units("smb", before, start), 2),
                 "manualBolusUnits3hBefore": dec(units("manual", before, start), 2),
                 "iobAtStart": c?["iob"] ?? NSNull(), "cobAtStart": c?["cob"] ?? NSNull(),
+                "autoISFHourBefore": hourBeforeLow(start),
                 "notes": notes(from: start.addingTimeInterval(-3 * 3600), to: end.addingTimeInterval(3600))
             ]
         }
@@ -1449,6 +1572,16 @@ extension DailyExportService {
             "highs": highs,
             "manualBoluses": manualList,
             "equipmentEvents": equipment,
+            "autoISFFactors": [
+                "method": "Winner = largest of acce/bg/dura/pp each loop cycle (ties: first in that order). "
+                    + "At cap = strongest factor (times acce when acce < 1) reached Auto ISF Max (current setting). "
+                    + "SMB at cap = SMBs given within 10 min after a cycle at the cap.",
+                "cyclesWithFactors": factorCycles.count,
+                "cyclesWithoutFactors": cycles.count - factorCycles.count,
+                "overall": winShare(factorCycles),
+                "byBGBand": factorsByBand,
+                "cap": autoISFCap
+            ] as [String: Any],
             "overrideCount": (data["overrides"] ?? []).count,
             "tempTargetCount": (data["tempTargets"] ?? []).count
         ]
